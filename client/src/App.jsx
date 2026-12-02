@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { AnimatePresence, motion } from 'framer-motion';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import MobileQuickBar from './components/MobileQuickBar';
 
 // Pages
 import HomePage from './pages/HomePage';
@@ -122,12 +123,13 @@ export default function App() {
     <AuthProvider>
       <Router>
         <ScrollToTop />
-        <div className="min-h-screen flex flex-col bg-[#f8fafc] text-slate-800 font-sans selection:bg-orange-500 selection:text-white w-full overflow-x-hidden">
+        <div className="min-h-screen flex flex-col bg-[#f8fafc] text-slate-800 font-sans selection:bg-orange-500 selection:text-white w-full overflow-x-hidden pb-20 lg:pb-0">
           <Navbar />
           <main className="flex-1 w-full flex flex-col">
             <AnimatedPageRoutes />
           </main>
           <Footer />
+          <MobileQuickBar />
         </div>
       </Router>
     </AuthProvider>

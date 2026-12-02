@@ -10,7 +10,9 @@ import {
   LayoutDashboard, 
   LogOut,
   ChevronRight,
-  Shield
+  Phone,
+  MessageCircle,
+  Mail
 } from 'lucide-react';
 
 export default function Navbar() {
@@ -257,6 +259,32 @@ export default function Navbar() {
                   </button>
                 </div>
               )}
+
+              <div className="grid grid-cols-3 gap-2 pt-2">
+                <a
+                  href="tel:+917416472177"
+                  className="flex items-center justify-center gap-1 py-2 rounded-full bg-orange-50 text-orange-700 border border-orange-200 text-xs font-bold active:scale-95"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Call</span>
+                </a>
+                <a
+                  href="https://wa.me/917416472177"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-center gap-1 py-2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold active:scale-95"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+                <a
+                  href="mailto:pgtpaverasa3@gmail.com"
+                  className="flex items-center justify-center gap-1 py-2 rounded-full bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold active:scale-95"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Email</span>
+                </a>
+              </div>
 
               <p className="text-[11px] text-center text-slate-400 pt-2">
                 © 2026 Paverasa Private Limited

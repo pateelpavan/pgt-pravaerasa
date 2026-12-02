@@ -241,6 +241,25 @@ export default function ContactPage() {
                   </p>
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-slate-100">
+                <a
+                  href="tel:+917416472177"
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-sm transition-all active:scale-95"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Tap to Call</span>
+                </a>
+                <a
+                  href="https://wa.me/917416472177?text=Hello%20PTG%20Team%2C%20I%20would%20like%20to%20discuss%20a%20project."
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition-all active:scale-95"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>WhatsApp Chat</span>
+                </a>
+              </div>
             </div>
           </div>
 

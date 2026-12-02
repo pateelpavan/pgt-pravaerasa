@@ -80,27 +80,27 @@ export default function PaymentCalendar({ installments = [] }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             onClick={setToday}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
           >
             Today
           </button>
-          <div className="flex items-center bg-slate-50 rounded-xl p-1 border border-slate-200">
+          <div className="flex items-center bg-slate-50 rounded-full p-1 border border-slate-200 flex-1 sm:flex-initial justify-between">
             <button
               onClick={prevMonth}
-              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-lg transition-colors"
+              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-full transition-colors cursor-pointer"
               aria-label="Previous month"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-3 text-xs font-bold text-slate-800 min-w-[130px] text-center">
+            <span className="px-2 sm:px-3 text-xs font-bold text-slate-800 min-w-[105px] sm:min-w-[130px] text-center">
               {monthNames[month]} {year}
             </span>
             <button
               onClick={nextMonth}
-              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-lg transition-colors"
+              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-full transition-colors cursor-pointer"
               aria-label="Next month"
             >
               <ChevronRight className="w-4 h-4" />
@@ -119,9 +119,9 @@ export default function PaymentCalendar({ installments = [] }) {
       </div>
 
       {/* Grid of days */}
-      <div className="grid grid-cols-7 gap-2">
+      <div className="grid grid-cols-7 gap-1 sm:gap-2">
         {Array.from({ length: firstDayIndex }).map((_, i) => (
-          <div key={`empty-${i}`} className="h-16 rounded-xl bg-slate-50 border border-slate-100 opacity-40"></div>
+          <div key={`empty-${i}`} className="h-12 sm:h-16 rounded-xl bg-slate-50 border border-slate-100 opacity-40"></div>
         ))}
 
         {Array.from({ length: daysInMonth }).map((_, i) => {
@@ -144,7 +144,7 @@ export default function PaymentCalendar({ installments = [] }) {
             <div
               key={`day-${day}`}
               onClick={() => events.length > 0 && setSelectedDayEvents({ day, month: monthNames[month], year, events })}
-              className={`h-16 p-2 rounded-xl border transition-all flex flex-col justify-between cursor-pointer ${dayStyle} ${events.length > 0 ? 'hover:scale-[1.03] ring-1 ring-orange-400/40' : ''}`}
+              className={`h-12 sm:h-16 p-1 sm:p-2 rounded-xl border transition-all flex flex-col justify-between cursor-pointer ${dayStyle} ${events.length > 0 ? 'hover:scale-[1.03] ring-1 ring-orange-400/40' : ''}`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold">{day}</span>

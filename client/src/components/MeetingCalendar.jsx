@@ -53,10 +53,10 @@ export default function MeetingCalendar({ meetings = [] }) {
         </div>
 
         {/* View Switcher */}
-        <div className="flex items-center bg-slate-100 rounded-xl p-1 border border-slate-200">
+        <div className="flex items-center bg-slate-100 rounded-full p-1 border border-slate-200">
           <button
             onClick={() => setViewMode('list')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
               viewMode === 'list'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -66,7 +66,7 @@ export default function MeetingCalendar({ meetings = [] }) {
           </button>
           <button
             onClick={() => setViewMode('calendar')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
               viewMode === 'calendar'
                 ? 'bg-orange-500 text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -124,12 +124,12 @@ export default function MeetingCalendar({ meetings = [] }) {
                 </div>
 
                 {/* Action button */}
-                <div className="shrink-0">
+                <div className="shrink-0 w-full md:w-auto">
                   <a
                     href={m.meetingLink || '#'}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-bold shadow-sm shadow-orange-500/20 transition-all transform hover:scale-[1.02]"
+                    className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-bold shadow-sm shadow-orange-500/20 transition-all active:scale-95"
                   >
                     <Video className="w-3.5 h-3.5" />
                     <span>Join Meeting</span>
@@ -173,9 +173,9 @@ export default function MeetingCalendar({ meetings = [] }) {
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {Array.from({ length: firstDayIndex }).map((_, i) => (
-              <div key={`cal-empty-${i}`} className="h-16 rounded-xl bg-slate-50 opacity-40"></div>
+              <div key={`cal-empty-${i}`} className="h-12 sm:h-16 rounded-xl bg-slate-50 opacity-40"></div>
             ))}
             {Array.from({ length: daysInMonth }).map((_, i) => {
               const day = i + 1;
@@ -185,7 +185,7 @@ export default function MeetingCalendar({ meetings = [] }) {
               return (
                 <div
                   key={`cal-day-${day}`}
-                  className={`h-16 p-1.5 rounded-xl border transition-colors flex flex-col justify-between ${
+                  className={`h-12 sm:h-16 p-1 sm:p-1.5 rounded-xl border transition-colors flex flex-col justify-between ${
                     hasMeeting
                       ? 'bg-orange-50 border-orange-300 text-orange-950 font-bold'
                       : 'bg-white border-slate-200 text-slate-700'

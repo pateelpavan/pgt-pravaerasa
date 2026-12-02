@@ -875,8 +875,8 @@ export function ShowcasePanel({
       <ParticleField animate={animate} interactive={parallax} accent={accent} />
 
       {/* Scene is scaled down per breakpoint inside a fixed-size frame */}
-      <div className="relative z-10 h-[200px] w-full sm:h-[250px] md:h-[300px] lg:h-[430px] xl:h-[510px]">
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 scale-[0.42] sm:scale-[0.5] md:scale-[0.6] lg:scale-[0.75] xl:scale-[0.9]">
+      <div className="relative z-10 h-[155px] w-full sm:h-[225px] md:h-[280px] lg:h-[430px] xl:h-[510px]">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 scale-[0.34] sm:scale-[0.46] md:scale-[0.58] lg:scale-[0.75] xl:scale-[0.9]">
           <TechScene animate={animate} rotateX={rotateX} rotateY={rotateY} accent={accent} logo={logo} />
         </div>
       </div>

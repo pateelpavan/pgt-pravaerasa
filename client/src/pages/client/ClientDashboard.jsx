@@ -18,7 +18,10 @@ import {
   Edit2,
   Check,
   ShieldAlert,
-  ShieldCheck
+  ShieldCheck,
+  Phone,
+  MessageCircle,
+  Mail
 } from 'lucide-react';
 
 export default function ClientDashboard() {
@@ -197,6 +200,31 @@ export default function ClientDashboard() {
             <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed font-medium">
               Your registration has been received. To protect your workspace, project details, milestones, and updates remain hidden until our administrator approves your account and updates your details from the Admin Panel.
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+              <a
+                href="tel:+917416472177"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-sm active:scale-95"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Call Support</span>
+              </a>
+              <a
+                href="https://wa.me/917416472177?text=Hello%20PTG%20Admin%2C%20please%20review%20my%20client%20account%20approval."
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm active:scale-95"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>WhatsApp Admin</span>
+              </a>
+              <a
+                href="mailto:pgtpaverasa3@gmail.com"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-slate-300 text-slate-700 hover:text-orange-600 text-xs font-bold shadow-sm active:scale-95"
+              >
+                <Mail className="w-3.5 h-3.5 text-orange-500" />
+                <span>Email Support</span>
+              </a>
+            </div>
           </div>
 
           {/* Registered Details Summary */}

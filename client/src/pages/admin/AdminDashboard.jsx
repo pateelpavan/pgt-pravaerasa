@@ -757,7 +757,7 @@ export default function AdminDashboard() {
             </div>
 
             {dbStatus?.tableCounts && (
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-3 border-t border-slate-100 text-center">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-3 border-t border-slate-100 text-center">
                 {Object.entries(dbStatus.tableCounts).map(([table, count]) => (
                   <div key={table} className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                     <p className="text-[10px] font-bold uppercase text-slate-400">{table}</p>
@@ -981,7 +981,101 @@ export default function AdminDashboard() {
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          {/* Mobile Card View for Clients (no horizontal scrolling on phones) */}
+          <div className="md:hidden space-y-3">
+            {clients.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500 font-medium">
+                No clients registered yet (0 Clients). Tap <strong>+ Register New Client</strong> above to create a client account.
+              </div>
+            ) : (
+              clients.map((c) => (
+                <div key={c.id} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-slate-900 truncate">{c.name}</p>
+                      <p className="text-[11px] font-bold text-orange-600 truncate">{c.company}</p>
+                      <p className="text-[11px] text-slate-600 truncate">{c.email}</p>
+                      {c.phone && (
+                        <a href={`tel:${c.phone}`} className="text-[11px] font-semibold text-emerald-700 hover:underline inline-block mt-0.5">
+                          {c.phone}
+                        </a>
+                      )}
+                    </div>
+                    <span className={`shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                      c.approved
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                        : 'bg-amber-50 text-amber-800 border-amber-300'
+                    }`}>
+                      {c.approved ? 'Approved' : 'Pending'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200/80">
+                    <span className="text-slate-600 font-semibold truncate max-w-[65%]">
+                      {c.project?.name || 'Unassigned'}
+                    </span>
+                    <span className="font-bold text-orange-600">{c.project?.progress || 0}%</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      onClick={() => handleApproveClient(c.id, !c.approved)}
+                      disabled={approvingClientId === c.id}
+                      className={`py-2 px-3 rounded-full text-[11px] font-bold border cursor-pointer ${
+                        c.approved
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-emerald-600 text-white border-emerald-600'
+                      }`}
+                    >
+                      {approvingClientId === c.id ? 'Updating...' : (c.approved ? 'Revoke' : 'Approve User')}
+                    </button>
+                    <button
+                      onClick={() => openEditClientModal(c)}
+                      className="py-2 px-3 rounded-full bg-white text-slate-800 text-[11px] font-bold border border-slate-300 cursor-pointer"
+                    >
+                      Edit User
+                    </button>
+                    <button
+                      onClick={() => {
+                        setSelectedClientId(c.id);
+                        setActiveTab('projects');
+                      }}
+                      className="py-2 px-3 rounded-full bg-orange-50 text-orange-700 text-[11px] font-bold border border-orange-200 cursor-pointer"
+                    >
+                      Update Project
+                    </button>
+                    <button
+                      onClick={() => handleSendDueEmail({ clientId: c.id })}
+                      disabled={sendingEmailId === c.id}
+                      className="py-2 px-3 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Mail className="w-3 h-3" />
+                      {sendingEmailId === c.id ? 'Sending...' : 'Due Notice'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setPwdModalClient(c);
+                        setClientNewPassword('');
+                      }}
+                      className="py-2 px-3 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Key className="w-3 h-3" />
+                      <span>Password</span>
+                    </button>
+                    <button
+                      onClick={() => handleDeleteClient(c.id, c.name)}
+                      className="py-2 px-3 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
                 <tr>

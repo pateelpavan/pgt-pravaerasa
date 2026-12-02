@@ -1,0 +1,10 @@
+{
+  "name": "Paverasa Tech Growth (PTG)",
+  "short_name": "PTG Portal",
+  "description": "Paverasa Private Limited — Elite Engineering, Client Portal & Project Tracking",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#ea580c",
+  "orientation": "portrait-primary"
+}
