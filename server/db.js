@@ -91,22 +91,33 @@ if (!fs.existsSync(DB_FILE)) {
 }
 
 // --- PostgreSQL Pool Setup ---
-const POSTGRES_CONN_STR =
-  process.env.POSTGRES_URL_NON_POOLING ||
-  process.env.POSTGRES_URL ||
-  process.env.POSTGRES_PRISMA_URL ||
-  process.env.DATABASE_URL ||
-  '';
+function getPostgresConnectionStrings() {
+  const candidates = [
+    process.env.POSTGRES_URL_NON_POOLING,
+    process.env.POSTGRES_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.DATABASE_URL
+  ].filter(Boolean);
+
+  const unique = [];
+  for (const url of candidates) {
+    if (
+      !url.includes('your-project') &&
+      (url.startsWith('postgres://') || url.startsWith('postgresql://')) &&
+      !unique.includes(url)
+    ) {
+      unique.push(url);
+    }
+  }
+  return unique;
+}
 
 let pgPool = null;
+let pgActiveUrl = '';
 let pgSchemaInitialized = false;
 
 function isPostgresConfigured() {
-  return Boolean(
-    POSTGRES_CONN_STR &&
-    !POSTGRES_CONN_STR.includes('your-project') &&
-    (POSTGRES_CONN_STR.startsWith('postgres://') || POSTGRES_CONN_STR.startsWith('postgresql://'))
-  );
+  return getPostgresConnectionStrings().length > 0;
 }
 
 function buildPgConfig(rawUrl) {
@@ -132,13 +143,6 @@ function buildPgConfig(rawUrl) {
 }
 
 function getPgPool() {
-  if (!isPostgresConfigured()) return null;
-  if (!pgPool) {
-    pgPool = new Pool(buildPgConfig(POSTGRES_CONN_STR));
-    pgPool.on('error', (err) => {
-      console.warn('Postgres pool background error:', err.message);
-    });
-  }
   return pgPool;
 }
 
@@ -261,25 +265,31 @@ async function resolveEngine(forceRefresh = false) {
           cachedAt = now;
           return cachedEngine;
         }
-        supabaseError = error.message;
+        supabaseError = error.message || 'Supabase query error';
       } catch (err) {
-        supabaseError = err.message || 'Supabase fetch failed';
+        const causeCode = err?.cause?.code ? ` (${err.cause.code})` : '';
+        supabaseError = `${err.message || 'Supabase fetch failed'}${causeCode}`;
       }
     }
   }
 
-  // 2. Try Direct PostgreSQL Connection
-  if (isPostgresConfigured()) {
-    const pool = getPgPool();
-    if (pool) {
+  // 2. Try Direct PostgreSQL Connection across all candidate URLs
+  const pgUrls = getPostgresConnectionStrings();
+  if (pgUrls.length > 0) {
+    const pgErrors = [];
+    for (const candidateUrl of pgUrls) {
       const t0 = Date.now();
+      let tempPool = pgPool && pgActiveUrl === candidateUrl ? pgPool : new Pool(buildPgConfig(candidateUrl));
+      tempPool.on('error', () => {});
       try {
-        await ensurePostgresSchema(pool);
-        await pool.query('SELECT 1');
+        await tempPool.query('SELECT 1');
+        await ensurePostgresSchema(tempPool);
         const latency = Date.now() - t0;
+        pgPool = tempPool;
+        pgActiveUrl = candidateUrl;
         let maskedHost = 'PostgreSQL Cloud';
         try {
-          const parsedUrl = new URL(POSTGRES_CONN_STR);
+          const parsedUrl = new URL(candidateUrl);
           maskedHost = parsedUrl.hostname;
         } catch {
           // keep default
@@ -295,9 +305,13 @@ async function resolveEngine(forceRefresh = false) {
         cachedAt = now;
         return cachedEngine;
       } catch (err) {
-        postgresError = err.message || 'PostgreSQL connection failed';
+        pgErrors.push(err.message || 'PostgreSQL connection failed');
+        if (tempPool !== pgPool) {
+          tempPool.end().catch(() => {});
+        }
       }
     }
+    postgresError = pgErrors[0] || 'PostgreSQL connection failed';
   }
 
   // 3. Fallback to Local JSON Store
@@ -587,7 +601,14 @@ async function updateUserById(id, patch) {
     if (patch.approved !== undefined) sqlPatch.approved = Boolean(patch.approved);
     if (patch.approvedAt !== undefined) sqlPatch.approved_at = patch.approvedAt;
 
-    const { data, error } = await getSupabase().from('users').update(sqlPatch).eq('id', id).select().maybeSingle();
+    let { data, error } = await getSupabase().from('users').update(sqlPatch).eq('id', id).select().maybeSingle();
+    if (error && error.message && error.message.includes('approved')) {
+      delete sqlPatch.approved;
+      delete sqlPatch.approved_at;
+      const retry = await getSupabase().from('users').update(sqlPatch).eq('id', id).select().maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return mapUserFromSql(data);
   }

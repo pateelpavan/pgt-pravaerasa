@@ -240,7 +240,8 @@ export default function AdminDashboard() {
       setSuccessMsg(`✓ ${res.message}`);
       setNewClientForm({ name: '', email: '', phone: '', company: '', password: '' });
       setIsAddingClient(false);
-      loadAdminData();
+      if (res.client?.id) setSelectedClientId(res.client.id);
+      await loadAdminData();
     } catch (err) {
       setErrorMsg(err.message || 'Failed to register client account.');
     } finally {
@@ -375,7 +376,9 @@ export default function AdminDashboard() {
         ...projectForm
       });
       setSuccessMsg('Project updated successfully.');
-      loadAdminData();
+      await loadAdminData();
+      const updated = await api.getAdminClientDetails(selectedClientId);
+      if (updated.success) setSelectedClientData(updated);
     } catch (err) {
       setErrorMsg(err.message || 'Failed to update project.');
     }
@@ -728,6 +731,11 @@ export default function AdminDashboard() {
                   {dbStatus?.message && (
                     <p className={`text-[11px] mt-1 font-medium ${dbStatus?.connected ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {dbStatus.message}
+                    </p>
+                  )}
+                  {dbStatus && !dbStatus.connected && (
+                    <p className="text-[11px] mt-1 text-slate-500 font-medium">
+                      Fix: Update <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">SUPABASE_URL</code>, <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">SUPABASE_SERVICE_ROLE_KEY</code> (or <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">POSTGRES_URL</code>) in Vercel Environment Variables to an active Supabase project and run <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">supabase-schema.sql</code>.
                     </p>
                   )}
                 </div>
