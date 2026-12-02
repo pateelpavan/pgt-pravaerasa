@@ -1,38 +1,68 @@
 // API Client utility for Paverasa Tech Growth
 const API_BASE = '/api';
 
-function getAuthHeader() {
-  const token = localStorage.getItem('ptg_token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+export function getTokenForRole(role) {
+  if (role === 'admin') {
+    return localStorage.getItem('ptg_admin_token') || null;
+  }
+  if (role === 'client') {
+    return localStorage.getItem('ptg_client_token') || null;
+  }
+  return null;
+}
+
+function resolveAuthHeader(endpoint) {
+  // Strictly isolate Admin vs Client tokens so logging in as a client in another tab
+  // NEVER overwrites or breaks an active Admin session (and vice versa).
+  if (endpoint.startsWith('/admin')) {
+    const adminToken = localStorage.getItem('ptg_admin_token');
+    return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+  }
+
+  if (endpoint.startsWith('/client') || endpoint === '/auth/change-password') {
+    const clientToken = localStorage.getItem('ptg_client_token');
+    return clientToken ? { Authorization: `Bearer ${clientToken}` } : {};
+  }
+
+  if (endpoint === '/auth/me') {
+    const tabRole = sessionStorage.getItem('ptg_tab_role');
+    if (tabRole === 'admin' || (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin'))) {
+      const adminToken = localStorage.getItem('ptg_admin_token');
+      return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+    }
+    const clientToken = localStorage.getItem('ptg_client_token');
+    if (clientToken) return { Authorization: `Bearer ${clientToken}` };
+    const adminToken = localStorage.getItem('ptg_admin_token');
+    return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+  }
+
+  const fallbackToken = localStorage.getItem('ptg_client_token') || localStorage.getItem('ptg_admin_token');
+  return fallbackToken ? { Authorization: `Bearer ${fallbackToken}` } : {};
 }
 
 async function request(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
   const headers = {
     'Content-Type': 'application/json',
-    ...getAuthHeader(),
+    ...resolveAuthHeader(endpoint),
     ...options.headers,
   };
 
-  try {
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
+  const response = await fetch(url, {
+    ...options,
+    headers,
+  });
 
-    const data = await response.json();
+  const data = await response.json();
 
-    if (!response.ok) {
-      const error = new Error(data.message || `Request failed with status ${response.status}`);
-      error.status = response.status;
-      error.data = data;
-      throw error;
-    }
-
-    return data;
-  } catch (err) {
-    throw err;
+  if (!response.ok) {
+    const error = new Error(data.message || `Request failed with status ${response.status}`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
   }
+
+  return data;
 }
 
 export const api = {

@@ -138,6 +138,11 @@ export default function AdminDashboard() {
       checkDbConnection();
     } catch (err) {
       console.error('Failed to load admin data:', err);
+      if (err.status === 401 || err.status === 403) {
+        logout('admin');
+        navigate('/login', { replace: true });
+        return;
+      }
       setErrorMsg(err.message || 'Error loading administrator records.');
     } finally {
       setLoading(false);
@@ -190,7 +195,7 @@ export default function AdminDashboard() {
   }, [selectedClientId]);
 
   const handleLogout = () => {
-    logout();
+    logout('admin');
     navigate('/login');
   };
 
