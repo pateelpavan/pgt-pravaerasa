@@ -59,9 +59,23 @@ export default function AdminDashboard() {
   const [clientNewPassword, setClientNewPassword] = useState('');
   const [pwdSubmitting, setPwdSubmitting] = useState(false);
 
+  // Edit client details modal state
+  const [editModalClient, setEditModalClient] = useState(null);
+  const [editClientForm, setEditClientForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    company: '',
+    approved: false
+  });
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [approvingClientId, setApprovingClientId] = useState(null);
+  const [showEmiToClient, setShowEmiToClient] = useState(false);
+
   // Overview stats
   const [overview, setOverview] = useState({
     totalClients: 0,
+    pendingApprovals: 0,
     activeProjects: 0,
     totalRevenue: 0,
     pendingPayments: 0,
@@ -150,12 +164,22 @@ export default function AdminDashboard() {
               status: res.project.status || 'In Progress',
               progress: res.project.progress || 0
             });
+          } else {
+            setProjectForm({
+              name: '',
+              description: '',
+              status: 'In Progress',
+              progress: 0
+            });
           }
           if (res.payment) {
             setPaymentForm(prev => ({
               ...prev,
               totalAmount: res.payment.totalAmount || 150000
             }));
+            setShowEmiToClient(Boolean(res.payment.showToClient));
+          } else {
+            setShowEmiToClient(false);
           }
         }
       } catch (err) {
@@ -260,6 +284,59 @@ export default function AdminDashboard() {
       loadAdminData();
     } catch (err) {
       setErrorMsg(err.message || 'Failed to delete client.');
+    }
+  };
+
+  const handleApproveClient = async (clientId, nextApproved) => {
+    setApprovingClientId(clientId);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await api.approveClient(clientId, { approved: nextApproved });
+      setSuccessMsg(`✓ ${res.message}`);
+      await loadAdminData();
+      if (selectedClientId === clientId) {
+        const updated = await api.getAdminClientDetails(clientId);
+        if (updated.success) setSelectedClientData(updated);
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to update client approval status.');
+    } finally {
+      setApprovingClientId(null);
+    }
+  };
+
+  const openEditClientModal = (client) => {
+    setEditModalClient(client);
+    setEditClientForm({
+      name: client.name || '',
+      email: client.email || '',
+      phone: client.phone || '',
+      company: client.company || '',
+      approved: Boolean(client.approved)
+    });
+  };
+
+  const handleSaveEditClient = async (e) => {
+    e.preventDefault();
+    if (!editModalClient) return;
+    setEditSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    try {
+      const res = await api.updateAdminClient(editModalClient.id, editClientForm);
+      setSuccessMsg(`✓ ${res.message}`);
+      setEditModalClient(null);
+      await loadAdminData();
+      if (selectedClientId === editModalClient.id) {
+        const updated = await api.getAdminClientDetails(editModalClient.id);
+        if (updated.success) setSelectedClientData(updated);
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to update client details.');
+    } finally {
+      setEditSubmitting(false);
     }
   };
 
@@ -400,7 +477,8 @@ export default function AdminDashboard() {
       await api.setupPaymentPlan({
         clientId: selectedClientId,
         totalAmount: Number(paymentForm.totalAmount),
-        dueDates: [paymentForm.d1, paymentForm.d2, paymentForm.d3].filter(Boolean)
+        dueDates: [paymentForm.d1, paymentForm.d2, paymentForm.d3].filter(Boolean),
+        showToClient: showEmiToClient
       });
       setSuccessMsg('Milestone EMI schedule created and updated.');
       loadAdminData();
@@ -408,6 +486,19 @@ export default function AdminDashboard() {
       setSelectedClientData(res);
     } catch (err) {
       setErrorMsg(err.message || 'Failed to configure EMI plan.');
+    }
+  };
+
+  const handleTogglePaymentVisibility = async (nextVisible) => {
+    if (!selectedClientId) return;
+    try {
+      const res = await api.togglePaymentVisibility(selectedClientId, { showToClient: nextVisible });
+      setShowEmiToClient(nextVisible);
+      setSuccessMsg(`✓ ${res.message}`);
+      const updated = await api.getAdminClientDetails(selectedClientId);
+      setSelectedClientData(updated);
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to toggle EMI visibility.');
     }
   };
 
@@ -439,26 +530,43 @@ export default function AdminDashboard() {
       <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm relative overflow-hidden">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-orange-700 bg-orange-50 px-3 py-0.5 rounded-full border border-orange-200 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-orange-600" />
                 Administrative Command Center
               </span>
-              <span className="text-xs text-slate-500 font-medium">Master Level: Paverasa Private Limited</span>
+              <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-bold border ${
+                dbStatus?.connected
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                  : 'bg-amber-50 text-amber-700 border-amber-300'
+              }`}>
+                <span className={`w-2 h-2 rounded-full ${dbStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                {dbStatus ? (dbStatus.connected ? `${dbStatus.provider} (${dbStatus.latency})` : 'DB Disconnected (Local Fallback)') : 'Checking DB...'}
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-['Outfit']">
               PTG Admin Console
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 font-medium">
-              Manage client records, assign projects, synchronize Google Meet reviews, and govern milestone EMI payments in Indian Rupees (₹).
+              Approve client accounts, update user & project details, schedule Google Meet reviews, and monitor database connectivity.
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={checkDbConnection}
+              disabled={checkingDb}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-orange-50 border border-orange-200 hover:bg-orange-100 text-xs font-bold text-orange-700 transition-all shadow-sm cursor-pointer"
+              title="Verify Live Database Connection"
+            >
+              <Database className={`w-3.5 h-3.5 ${checkingDb ? 'animate-pulse text-orange-600' : ''}`} />
+              <span>{checkingDb ? 'Checking DB...' : 'Check DB'}</span>
+            </button>
+
             <button
               onClick={handleRefresh}
               disabled={refreshing}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-all shadow-sm"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-50 border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-all shadow-sm cursor-pointer"
               title="Refresh Records"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-orange-500' : ''}`} />
@@ -467,7 +575,7 @@ export default function AdminDashboard() {
 
             <button
               onClick={handleLogout}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold transition-all"
+              className="flex items-center gap-2 px-4 py-2 rounded-full bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold transition-all cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5 text-rose-600" />
               <span>Logout</span>
@@ -487,7 +595,9 @@ export default function AdminDashboard() {
               <span className="text-2xl font-black text-slate-900 font-['Outfit']">
                 {overview.totalClients}
               </span>
-              <span className="text-[11px] font-bold text-orange-600">Registered</span>
+              <span className={`text-[11px] font-bold ${overview.pendingApprovals > 0 ? 'text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full' : 'text-orange-600'}`}>
+                {overview.pendingApprovals > 0 ? `${overview.pendingApprovals} Pending Approval` : 'All Approved'}
+              </span>
             </div>
           </div>
 
@@ -588,43 +698,61 @@ export default function AdminDashboard() {
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Live Database Connection Status Card */}
-          <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start md:items-center gap-3.5">
-              <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                dbStatus?.connected
-                  ? 'bg-emerald-100 text-emerald-700 shadow-sm shadow-emerald-500/20'
-                  : 'bg-amber-100 text-amber-700 shadow-sm shadow-amber-500/20'
-              }`}>
-                <Database className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider font-['Outfit']">Database Status</span>
-                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black border ${
-                    dbStatus?.connected
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                      : 'bg-amber-50 text-amber-700 border-amber-300'
-                  }`}>
-                    <span className={`w-2 h-2 rounded-full ${dbStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-                    {dbStatus?.connected ? 'Supabase Cloud Connected' : 'Local Encrypted Storage (db.json)'}
-                  </span>
+          <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-start md:items-center gap-3.5">
+                <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                  dbStatus?.connected
+                    ? 'bg-emerald-100 text-emerald-700 shadow-sm shadow-emerald-500/20'
+                    : 'bg-amber-100 text-amber-700 shadow-sm shadow-amber-500/20'
+                }`}>
+                  <Database className="w-5 h-5" />
                 </div>
-                <p className="text-xs text-slate-600 font-medium mt-1">
-                  Engine: <strong className="text-slate-800">{dbStatus?.provider || 'Detecting...'}</strong>
-                  {dbStatus?.latency && <span className="text-slate-400"> • Latency: {dbStatus.latency}</span>}
-                  {dbStatus?.message && <span className="text-slate-500 block sm:inline sm:ml-2">({dbStatus.message})</span>}
-                </p>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500 uppercase tracking-wider font-['Outfit']">Database Connection Status</span>
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black border ${
+                      dbStatus?.connected
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                        : 'bg-amber-50 text-amber-700 border-amber-300'
+                    }`}>
+                      <span className={`w-2 h-2 rounded-full ${dbStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                      {dbStatus?.connected ? `${dbStatus.provider} Connected` : (dbStatus?.status || 'Local Fallback Active')}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium mt-1">
+                    Engine: <strong className="text-slate-800">{dbStatus?.provider || 'Detecting...'}</strong>
+                    {dbStatus?.host && <span className="text-slate-500"> • Host: {dbStatus.host}</span>}
+                    {dbStatus?.latency && <span className="text-slate-400"> • Latency: {dbStatus.latency}</span>}
+                  </p>
+                  {dbStatus?.message && (
+                    <p className={`text-[11px] mt-1 font-medium ${dbStatus?.connected ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {dbStatus.message}
+                    </p>
+                  )}
+                </div>
               </div>
+
+              <button
+                onClick={checkDbConnection}
+                disabled={checkingDb}
+                className="px-4 py-2.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 self-start md:self-center transition-all cursor-pointer shadow-sm disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingDb ? 'animate-spin text-orange-500' : ''}`} />
+                <span>{checkingDb ? 'Checking DB...' : 'Test DB Connection'}</span>
+              </button>
             </div>
 
-            <button
-              onClick={checkDbConnection}
-              disabled={checkingDb}
-              className="px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 self-start md:self-center transition-all cursor-pointer shadow-sm disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${checkingDb ? 'animate-spin text-orange-500' : ''}`} />
-              <span>{checkingDb ? 'Checking DB...' : 'Test DB Connection'}</span>
-            </button>
+            {dbStatus?.tableCounts && (
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-3 border-t border-slate-100 text-center">
+                {Object.entries(dbStatus.tableCounts).map(([table, count]) => (
+                  <div key={table} className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">{table}</p>
+                    <p className="text-sm font-black text-slate-800">{count}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -845,18 +973,17 @@ export default function AdminDashboard() {
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
                 <tr>
                   <th className="py-3 px-4 font-bold">Client Name & ID</th>
-                  <th className="py-3 px-4 font-bold">Company</th>
-                  <th className="py-3 px-4 font-bold">Contact Info</th>
+                  <th className="py-3 px-4 font-bold">Approval</th>
+                  <th className="py-3 px-4 font-bold">Company & Contact</th>
                   <th className="py-3 px-4 font-bold">Assigned Project</th>
                   <th className="py-3 px-4 font-bold">Progress</th>
-                  <th className="py-3 px-4 font-bold">Payment Summary</th>
                   <th className="py-3 px-4 text-right font-bold">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {clients.length === 0 ? (
                   <tr>
-                    <td colSpan="7" className="py-12 text-center text-slate-500 font-medium">
+                    <td colSpan="6" className="py-12 text-center text-slate-500 font-medium">
                       No clients registered yet (0 Clients). Click <strong>+ Register New Client</strong> above to manually create a client account.
                     </td>
                   </tr>
@@ -867,8 +994,17 @@ export default function AdminDashboard() {
                         <p className="font-bold text-slate-900">{c.name}</p>
                         <p className="text-[10px] text-slate-400 font-medium">{c.id}</p>
                       </td>
-                      <td className="py-3.5 px-4 font-bold text-orange-600">{c.company}</td>
+                      <td className="py-3.5 px-4">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                          c.approved
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                            : 'bg-amber-50 text-amber-800 border-amber-300'
+                        }`}>
+                          {c.approved ? 'Approved' : 'Pending Approval'}
+                        </span>
+                      </td>
                       <td className="py-3.5 px-4 space-y-0.5">
+                        <p className="font-bold text-orange-600">{c.company}</p>
                         <p className="text-slate-800 font-medium">{c.email}</p>
                         <p className="text-slate-500 text-[10px]">{c.phone || 'No phone'}</p>
                       </td>
@@ -888,37 +1024,41 @@ export default function AdminDashboard() {
                           <span className="font-bold text-orange-600">{c.project?.progress || 0}%</span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4">
-                        <p className="text-emerald-600 font-extrabold">₹{(c.payment?.amountPaid || 0).toLocaleString('en-IN')} Paid</p>
-                        <p className="text-amber-600 font-bold text-[10px]">₹{(c.payment?.balance || 0).toLocaleString('en-IN')} Pending</p>
-                      </td>
-                      <td className="py-3.5 px-4 text-right space-x-1.5">
+                      <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          onClick={() => handleApproveClient(c.id, !c.approved)}
+                          disabled={approvingClientId === c.id}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-bold border cursor-pointer transition-all ${
+                            c.approved
+                              ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-xs'
+                          }`}
+                        >
+                          {approvingClientId === c.id ? 'Updating...' : (c.approved ? 'Revoke' : 'Approve User')}
+                        </button>
+                        <button
+                          onClick={() => openEditClientModal(c)}
+                          className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold border border-slate-300 cursor-pointer"
+                        >
+                          Edit User
+                        </button>
                         <button
                           onClick={() => {
                             setSelectedClientId(c.id);
                             setActiveTab('projects');
                           }}
-                          className="px-2.5 py-1 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 text-[11px] font-bold border border-orange-200 cursor-pointer"
+                          className="px-3 py-1.5 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-700 text-[11px] font-bold border border-orange-200 cursor-pointer"
                         >
-                          Manage Project
-                        </button>
-                        <button
-                          onClick={() => {
-                            setSelectedClientId(c.id);
-                            setActiveTab('payments');
-                          }}
-                          className="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold border border-emerald-200 cursor-pointer"
-                        >
-                          Payments
+                          Update Project
                         </button>
                         <button
                           onClick={() => handleSendDueEmail({ clientId: c.id })}
                           disabled={sendingEmailId === c.id}
                           title="Send Payment Due Reminder Email to Client"
-                          className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-[11px] font-bold shadow-sm inline-flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+                          className="px-3 py-1.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-[11px] font-bold shadow-sm inline-flex items-center gap-1 transition-all disabled:opacity-50 cursor-pointer"
                         >
                           <Mail className="w-3.5 h-3.5" />
-                          {sendingEmailId === c.id ? 'Sending...' : 'Send Due Notice'}
+                          {sendingEmailId === c.id ? 'Sending...' : 'Due Notice'}
                         </button>
                         <button
                           onClick={() => {
@@ -926,14 +1066,14 @@ export default function AdminDashboard() {
                             setClientNewPassword('');
                           }}
                           title="Change / Reset Client Password (Bcrypt Hash)"
-                          className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer inline-flex items-center"
+                          className="p-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer inline-flex items-center"
                         >
                           <Key className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => handleDeleteClient(c.id, c.name)}
                           title="Delete Client Record"
-                          className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer inline-flex items-center"
+                          className="p-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer inline-flex items-center"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1409,11 +1549,41 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showEmiToClient}
+                      onChange={(e) => setShowEmiToClient(e.target.checked)}
+                      className="w-4 h-4 accent-orange-600 rounded"
+                    />
+                    <span className="text-xs font-bold text-slate-800">
+                      Show EMI & Payment details on Client Portal
+                    </span>
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    By default, EMI details stay hidden from the client page until you enable this option or toggle visibility below.
+                  </p>
+                  {selectedClientData?.payment && (
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePaymentVisibility(!selectedClientData.payment.showToClient)}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-bold border cursor-pointer ${
+                        selectedClientData.payment.showToClient
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                          : 'bg-slate-200 text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      Current Client View: {selectedClientData.payment.showToClient ? 'Visible on User Page (Click to Hide)' : 'Hidden from User Page (Click to Show)'}
+                    </button>
+                  )}
+                </div>
+
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-white font-bold text-xs shadow-md transition-all cursor-pointer"
+                  className="w-full py-3 rounded-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-white font-bold text-xs shadow-md transition-all cursor-pointer"
                 >
-                  Apply & Enable Milestone EMI
+                  Apply & Save Milestone EMI
                 </button>
               </form>
             </div>
@@ -1497,6 +1667,97 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT CLIENT DETAILS & APPROVAL */}
+      {editModalClient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-orange-600" />
+                <h3 className="text-base font-bold text-slate-900 font-['Outfit']">Approve & Update Client Details</h3>
+              </div>
+              <button
+                onClick={() => setEditModalClient(null)}
+                className="text-slate-400 hover:text-slate-600 font-bold p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditClient} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Full Name</label>
+                <input
+                  type="text"
+                  value={editClientForm.name}
+                  onChange={(e) => setEditClientForm({ ...editClientForm, name: e.target.value })}
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Business Email</label>
+                <input
+                  type="email"
+                  value={editClientForm.email}
+                  onChange={(e) => setEditClientForm({ ...editClientForm, email: e.target.value })}
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Phone Number</label>
+                <input
+                  type="text"
+                  value={editClientForm.phone}
+                  onChange={(e) => setEditClientForm({ ...editClientForm, phone: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Company Name</label>
+                <input
+                  type="text"
+                  value={editClientForm.company}
+                  onChange={(e) => setEditClientForm({ ...editClientForm, company: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editClientForm.approved}
+                  onChange={(e) => setEditClientForm({ ...editClientForm, approved: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span className="font-bold text-slate-800">Approve client account to view updates on User Page</span>
+              </label>
+
+              <div className="flex items-center gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={editSubmitting}
+                  className="flex-1 py-2.5 rounded-full bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {editSubmitting ? 'Saving...' : 'Save & Update User Page'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditModalClient(null)}
+                  className="px-4 py-2.5 rounded-full bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

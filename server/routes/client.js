@@ -1,61 +1,68 @@
 const express = require('express');
 const router = express.Router();
-const { readDb, writeDb } = require('../db');
+const {
+  getUserById,
+  updateUserById,
+  getProjectByClientId,
+  listMeetings,
+  getPaymentByClientId,
+  listInstallments
+} = require('../db');
 const { authenticateToken, requireClient } = require('../middleware/auth');
 
 // Apply authentication & client role check to all client endpoints
 router.use(authenticateToken, requireClient);
 
 // GET /api/client/dashboard
-// Returns all data for the authenticated client's dashboard
-router.get('/dashboard', (req, res) => {
+// Returns ONLY admin-approved details. Unapproved accounts see zero project/EMI/meeting data.
+// EMI/Payment details remain hidden unless Admin explicitly sets showToClient = true.
+router.get('/dashboard', async (req, res) => {
   try {
     const clientId = req.user.id;
-    const db = readDb();
-
-    // User details
-    const user = db.users.find(u => u.id === clientId);
+    const user = await getUserById(clientId);
     if (!user) {
       return res.status(404).json({ success: false, message: 'Client profile not found.' });
     }
+
     const { password, ...clientProfile } = user;
+    const isApproved = Boolean(user.approved);
 
-    // Project details
-    const project = db.projects.find(p => p.clientId === clientId) || {
-      id: null,
-      name: 'No Active Project',
-      description: 'Your project is being scoped by our engineering leads.',
-      status: 'Pending Assignment',
-      progress: 0,
-      lastUpdated: new Date().toISOString(),
-      milestones: []
-    };
+    if (!isApproved) {
+      return res.json({
+        success: true,
+        data: {
+          approved: false,
+          profile: clientProfile,
+          project: null,
+          meetings: [],
+          payment: null,
+          installments: []
+        }
+      });
+    }
 
-    // Scheduled Meetings (Clients can only view)
-    const meetings = db.meetings
-      .filter(m => m.clientId === clientId)
-      .sort((a, b) => new Date(`${a.date}T${a.time}`) - new Date(`${b.date}T${b.time}`));
+    const [project, rawMeetings, rawPayment, rawInstallments] = await Promise.all([
+      getProjectByClientId(clientId),
+      listMeetings(clientId),
+      getPaymentByClientId(clientId),
+      listInstallments(clientId)
+    ]);
 
-    // Payment & EMI Details
-    const payment = db.payments.find(p => p.clientId === clientId) || {
-      id: null,
-      totalAmount: 0,
-      amountPaid: 0,
-      balance: 0,
-      emiEnabled: false,
-      history: []
-    };
+    const meetings = (rawMeetings || []).sort(
+      (a, b) => new Date(`${a.date}T${a.time}`) - new Date(`${b.date}T${b.time}`)
+    );
 
-    // Milestone EMI schedule
-    const installments = db.installments
-      .filter(i => i.clientId === clientId)
-      .sort((a, b) => a.installmentNumber - b.installmentNumber);
+    // Only include EMI / Payment details if Admin explicitly enabled visibility for this client
+    const showPaymentsToClient = Boolean(rawPayment && rawPayment.showToClient === true);
+    const payment = showPaymentsToClient ? rawPayment : null;
+    const installments = showPaymentsToClient ? (rawInstallments || []) : [];
 
     res.json({
       success: true,
       data: {
+        approved: true,
         profile: clientProfile,
-        project,
+        project: project || null,
         meetings,
         payment,
         installments
@@ -69,24 +76,24 @@ router.get('/dashboard', (req, res) => {
 
 // PUT /api/client/profile
 // Updates client contact info
-router.put('/profile', (req, res) => {
+router.put('/profile', async (req, res) => {
   try {
     const clientId = req.user.id;
     const { name, phone, company } = req.body;
 
-    const db = readDb();
-    const index = db.users.findIndex(u => u.id === clientId);
-    if (index === -1) {
+    const existing = await getUserById(clientId);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
-    if (name) db.users[index].name = name.trim();
-    if (phone) db.users[index].phone = phone.trim();
-    if (company) db.users[index].company = company.trim();
+    const patch = {};
+    if (name !== undefined && name.trim()) patch.name = name.trim();
+    if (phone !== undefined) patch.phone = phone.trim();
+    if (company !== undefined && company.trim()) patch.company = company.trim();
 
-    writeDb(db);
+    const updated = await updateUserById(clientId, patch);
+    const { password, ...safeUser } = updated;
 
-    const { password, ...safeUser } = db.users[index];
     res.json({
       success: true,
       message: 'Profile updated successfully!',

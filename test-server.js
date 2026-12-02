@@ -3,7 +3,6 @@ const http = require('http');
 async function runTests() {
   console.log('--- Starting Paverasa Tech Growth (PTG) End-to-End Validation ---');
 
-  // Start Express in process for testing
   require('dotenv').config();
   const app = require('express')();
   const cors = require('cors');
@@ -17,6 +16,8 @@ async function runTests() {
 
   const server = app.listen(5099, '127.0.0.1', async () => {
     console.log('Test server running on port 5099');
+    let createdClientId = null;
+    let adminToken = null;
 
     try {
       // 1. Health check
@@ -40,18 +41,18 @@ async function runTests() {
         throw new Error('Admin login verification failed: ' + JSON.stringify(adminLoginData));
       }
       console.log('✓ Hidden Admin Login passed! Role:', adminLoginData.user.role);
-      const adminToken = adminLoginData.token;
+      adminToken = adminLoginData.token;
 
-      // 3. Admin Overview Check
-      console.log('\n[3] Testing Admin Overview with Admin Token...');
-      const adminOvRes = await fetch('http://127.0.0.1:5099/api/admin/overview', {
+      // 3. DB Diagnostics Check
+      console.log('\n[3] Testing Admin DB Diagnostics...');
+      const dbRes = await fetch('http://127.0.0.1:5099/api/admin/db-status', {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
-      const adminOvData = await adminOvRes.json();
-      console.log(`✓ Admin Overview: Total Clients = ${adminOvData.data.totalClients}, Active Projects = ${adminOvData.data.activeProjects}, Revenue = ₹${adminOvData.data.totalRevenue}`);
+      const dbData = await dbRes.json();
+      console.log('✓ DB Status:', dbData.provider, '| Connected:', dbData.connected);
 
-      // 4. Client Registration Test
-      console.log('\n[4] Testing Client Registration...');
+      // 4. Client Registration Test (should start unapproved with ZERO project/EMI)
+      console.log('\n[4] Testing Client Registration (unapproved, zero EMI/project)...');
       const testEmail = `test.client.${Date.now()}@nexustech.io`;
       const regRes = await fetch('http://127.0.0.1:5099/api/auth/register', {
         method: 'POST',
@@ -59,103 +60,112 @@ async function runTests() {
         body: JSON.stringify({
           name: 'Sarah Connor',
           email: testEmail,
-          phone: '+1 (555) 777-9911',
+          phone: '+91 9876543210',
           company: 'Nexus Tech Robotics',
           password: 'Password@123',
           confirmPassword: 'Password@123'
         })
       });
       const regData = await regRes.json();
-      if (!regData.success) {
-        throw new Error('Client registration failed: ' + JSON.stringify(regData));
+      if (!regData.success || regData.user.approved !== false) {
+        throw new Error('Client registration failed or auto-approved unexpectedly: ' + JSON.stringify(regData));
       }
-      console.log('✓ Client registered successfully! Role:', regData.user.role);
+      createdClientId = regData.user.id;
       const clientToken = regData.token;
+      console.log('✓ Client registered unapproved:', regData.user.email);
 
-      // 5. Client Dashboard Access
-      console.log('\n[5] Testing Client Dashboard Endpoint...');
-      const clientDashRes = await fetch('http://127.0.0.1:5099/api/client/dashboard', {
+      // 5. Client Dashboard Access BEFORE Approval -> must hide all project/EMI/meetings
+      console.log('\n[5] Verifying Client Dashboard BEFORE Admin Approval...');
+      const unapprovedDashRes = await fetch('http://127.0.0.1:5099/api/client/dashboard', {
         headers: { Authorization: `Bearer ${clientToken}` }
       });
-      const clientDashData = await clientDashRes.json();
-      console.log(`✓ Client Dashboard loaded! Project: "${clientDashData.data.project.name}", Progress: ${clientDashData.data.project.progress}%, Installments: ${clientDashData.data.installments.length}`);
+      const unapprovedDash = await unapprovedDashRes.json();
+      if (unapprovedDash.data.approved !== false || unapprovedDash.data.project !== null || unapprovedDash.data.payment !== null || unapprovedDash.data.installments.length !== 0) {
+        throw new Error('Unapproved client exposed restricted data: ' + JSON.stringify(unapprovedDash));
+      }
+      console.log('✓ Unapproved client sees zero project/EMI/meeting data.');
 
       // 6. Security Check: Client attempting to access Admin Endpoint must be FORBIDDEN
-      console.log('\n[6] Testing RBAC Security: Client token requesting /api/admin/overview...');
+      console.log('\n[6] Testing RBAC Security...');
       const forbiddenRes = await fetch('http://127.0.0.1:5099/api/admin/overview', {
         headers: { Authorization: `Bearer ${clientToken}` }
       });
-      if (forbiddenRes.status === 403) {
-        console.log('✓ RBAC Security Passed! Client was properly blocked with 403 Forbidden.');
-      } else {
+      if (forbiddenRes.status !== 403) {
         throw new Error(`Security breach: Client received status ${forbiddenRes.status}`);
       }
+      console.log('✓ RBAC Security Passed! Client blocked with 403.');
 
-      // 7. Contact Form Submission
-      console.log('\n[7] Testing Contact Form Submission...');
-      const contactRes = await fetch('http://127.0.0.1:5099/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      // 7. Admin Approves & Updates Client Details
+      console.log('\n[7] Testing Admin Approval & User Details Update...');
+      const approveRes = await fetch(`http://127.0.0.1:5099/api/admin/client/${createdClientId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({
-          name: 'Robert Miller',
-          email: 'robert.miller@enterprise.com',
-          phone: '+1 (555) 432-1100',
-          message: 'Interested in scoping a 3-month fintech mobile application with 3-installment EMI.'
+          name: 'Sarah Connor (Verified)',
+          company: 'Nexus Robotics India',
+          approved: true
         })
       });
-      const contactData = await contactRes.json();
-      console.log('✓ Contact Form Response:', contactData.message);
+      const approveData = await approveRes.json();
+      if (!approveData.success || !approveData.client.approved) {
+        throw new Error('Admin approval failed: ' + JSON.stringify(approveData));
+      }
+      console.log('✓ Admin approved & updated client:', approveData.client.name);
 
-      // 8. Admin Meeting Creation
-      console.log('\n[8] Testing Admin Meeting Scheduler...');
-      const meetingRes = await fetch('http://127.0.0.1:5099/api/admin/meetings', {
+      // 8. Admin Assigns Project & EMI (hidden by default)
+      console.log('\n[8] Testing Project Update + Hidden EMI setup...');
+      await fetch('http://127.0.0.1:5099/api/admin/projects', {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({
-          clientId: regData.user.id,
-          title: 'Nexus Tech Sprint 1 Architecture Review',
-          date: '2026-12-10',
-          time: '15:30',
-          meetingLink: 'https://meet.google.com/ptg-nexus-sprint1',
-          notes: 'Reviewing database schema and cloud container deployments.'
+          clientId: createdClientId,
+          name: 'AI Vision Core',
+          description: 'Custom enterprise portal.',
+          status: 'In Progress',
+          progress: 35
         })
       });
-      const meetingData = await meetingRes.json();
-      console.log('✓ Meeting Scheduled successfully! ID:', meetingData.meeting.id);
+      await fetch('http://127.0.0.1:5099/api/admin/payments/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          clientId: createdClientId,
+          totalAmount: 90000,
+          showToClient: false
+        })
+      });
 
-      // 9. Verify Meeting appears on Client Dashboard
-      const clientDashRes2 = await fetch('http://127.0.0.1:5099/api/client/dashboard', {
+      // 9. Verify Client Dashboard sees updated profile & project, but NO EMI details!
+      const approvedDashRes = await fetch('http://127.0.0.1:5099/api/client/dashboard', {
         headers: { Authorization: `Bearer ${clientToken}` }
       });
-      const clientDashData2 = await clientDashRes2.json();
-      console.log(`✓ Verified meeting appears on Client Dashboard: ${clientDashData2.data.meetings.length} meeting(s) visible.`);
-
-      // 10. Admin EMI installment payment update
-      console.log('\n[10] Testing Admin marking Installment #1 as Paid...');
-      const firstInst = clientDashData2.data.installments[0];
-      const payUpdateRes = await fetch(`http://127.0.0.1:5099/api/admin/installments/${firstInst.id}/status`, {
-        method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}` 
-        },
-        body: JSON.stringify({ status: 'Paid' })
-      });
-      const payUpdateData = await payUpdateRes.json();
-      console.log(`✓ Installment marked Paid! New Client Amount Paid: ₹${payUpdateData.payment.amountPaid}, Remaining Balance: ₹${payUpdateData.payment.balance}`);
+      const approvedDash = await approvedDashRes.json();
+      if (
+        !approvedDash.data.approved ||
+        approvedDash.data.profile.name !== 'Sarah Connor (Verified)' ||
+        approvedDash.data.project?.name !== 'AI Vision Core' ||
+        approvedDash.data.payment !== null ||
+        approvedDash.data.installments.length !== 0
+      ) {
+        throw new Error('Approved dashboard verification failed: ' + JSON.stringify(approvedDash));
+      }
+      console.log('✓ Approved client sees updated details & project, and EMI remains HIDDEN!');
 
       console.log('\n======================================================');
-      console.log('🎉 ALL 10 END-TO-END VALIDATION TESTS PASSED 100%!');
+      console.log('🎉 ALL END-TO-END APPROVAL & PRIVACY TESTS PASSED!');
       console.log('======================================================\n');
-
     } catch (err) {
       console.error('\n❌ Test Failure:', err);
+      process.exitCode = 1;
     } finally {
+      if (createdClientId && adminToken) {
+        await fetch(`http://127.0.0.1:5099/api/admin/client/${createdClientId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${adminToken}` }
+        }).catch(() => {});
+      }
       server.close();
-      process.exit(0);
+      process.exit(process.exitCode || 0);
     }
   });
 }

@@ -1,16 +1,24 @@
 const { createClient } = require('@supabase/supabase-js');
 
-const SUPABASE_URL = process.env.SUPABASE_URL || '';
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const SUPABASE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  '';
 
 let supabaseClient = null;
 
 function isSupabaseConfigured() {
   return Boolean(
-    SUPABASE_URL && 
-    SUPABASE_KEY && 
+    SUPABASE_URL &&
+    SUPABASE_KEY &&
+    SUPABASE_URL.startsWith('http') &&
     !SUPABASE_URL.includes('your-project-id') &&
-    !SUPABASE_KEY.includes('your-supabase')
+    !SUPABASE_KEY.includes('your-supabase') &&
+    !SUPABASE_KEY.includes('your_supabase')
   );
 }
 
@@ -22,40 +30,26 @@ if (isSupabaseConfigured()) {
         autoRefreshToken: false,
       },
     });
-    console.log('⚡ Connected to Supabase Cloud Database successfully.');
   } catch (error) {
     console.warn('⚠️ Could not initialize Supabase client:', error.message);
   }
-} else {
-  // Graceful fallback to file-backed database engine
-  supabaseClient = null;
 }
 
-/**
- * Get the Supabase client instance or null
- */
 function getSupabase() {
   return supabaseClient;
 }
 
-/**
- * Helper to sync local db records to Supabase when enabled
- */
-async function syncToSupabase(table, record) {
-  if (!supabaseClient) return null;
-  try {
-    const { data, error } = await supabaseClient.from(table).upsert(record);
-    if (error) console.error(`Supabase upsert error on table [${table}]:`, error);
-    return data;
-  } catch (err) {
-    console.error(`Supabase sync failed on [${table}]:`, err);
-    return null;
-  }
+function getSupabaseConfigInfo() {
+  return {
+    configured: isSupabaseConfigured(),
+    url: SUPABASE_URL,
+    hasServiceRole: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY)
+  };
 }
 
 module.exports = {
   isSupabaseConfigured,
   getSupabase,
-  syncToSupabase,
+  getSupabaseConfigInfo,
   supabase: supabaseClient
 };

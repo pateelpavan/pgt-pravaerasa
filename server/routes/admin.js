@@ -1,34 +1,64 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const { readDb, writeDb } = require('../db');
+const {
+  getDbDiagnostics,
+  listUsers,
+  getUserById,
+  getUserByEmail,
+  insertUser,
+  updateUserById,
+  deleteUserById,
+  listProjects,
+  getProjectByClientId,
+  getProjectById,
+  upsertProject,
+  updateProjectById,
+  listMeetings,
+  getMeetingById,
+  insertMeeting,
+  updateMeetingById,
+  deleteMeetingById,
+  listPayments,
+  getPaymentByClientId,
+  upsertPayment,
+  listInstallments,
+  getInstallmentById,
+  replaceClientInstallments,
+  updateInstallmentById
+} = require('../db');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { sendPaymentDueReminder } = require('../services/mailer');
-const { isSupabaseConfigured, getSupabase, syncToSupabase } = require('../supabase');
 
 // All admin routes require admin role
 router.use(authenticateToken, requireAdmin);
 
 // GET /api/admin/overview
-router.get('/overview', (req, res) => {
+router.get('/overview', async (req, res) => {
   try {
-    const db = readDb();
+    const [users, projects, payments, meetings] = await Promise.all([
+      listUsers(),
+      listProjects(),
+      listPayments(),
+      listMeetings()
+    ]);
 
-    const totalClients = db.users.filter(u => u.role === 'client').length;
-    const activeProjects = db.projects.filter(p => p.status !== 'Completed').length;
+    const clients = users.filter(u => u.role === 'client');
+    const totalClients = clients.length;
+    const pendingApprovals = clients.filter(c => !c.approved).length;
+    const activeProjects = projects.filter(p => p.status !== 'Completed').length;
 
     let totalRevenue = 0;
     let pendingPayments = 0;
 
-    db.payments.forEach(p => {
+    payments.forEach(p => {
       totalRevenue += Number(p.amountPaid) || 0;
       pendingPayments += Number(p.balance) || 0;
     });
 
-    // Recent meetings
-    const upcomingMeetings = db.meetings
+    const upcomingMeetings = meetings
       .map(m => {
-        const client = db.users.find(u => u.id === m.clientId);
+        const client = clients.find(u => u.id === m.clientId);
         return {
           ...m,
           clientName: client ? client.name : 'Unknown Client',
@@ -42,11 +72,12 @@ router.get('/overview', (req, res) => {
       success: true,
       data: {
         totalClients,
+        pendingApprovals,
         activeProjects,
         totalRevenue,
         pendingPayments,
         upcomingMeetings,
-        totalMeetings: db.meetings.length
+        totalMeetings: meetings.length
       }
     });
   } catch (error) {
@@ -55,52 +86,16 @@ router.get('/overview', (req, res) => {
   }
 });
 
-// GET /api/admin/db-status - Check live Supabase connection status
+// GET /api/admin/db-status - Check live Supabase / Postgres connection status
 router.get('/db-status', async (req, res) => {
   try {
-    const isConfigured = isSupabaseConfigured();
-    if (!isConfigured) {
-      return res.json({
-        success: true,
-        connected: false,
-        provider: 'Local Encrypted Storage (db.json)',
-        status: 'Active (Fallback)',
-        host: 'Local System File Store',
-        message: 'Supabase URL is not configured yet. System is currently running on the local JSON database engine.',
-        database: 'Local Store'
-      });
-    }
-
-    const client = getSupabase();
-    const startTime = Date.now();
-    const { error } = await client.from('users').select('id', { count: 'exact', head: true });
-    const latency = Date.now() - startTime;
-
-    if (error) {
-      return res.json({
-        success: true,
-        connected: false,
-        provider: 'Supabase Cloud Postgres',
-        status: 'Connection Notice',
-        host: process.env.SUPABASE_URL || 'Configured URL',
-        message: `Connected to Supabase endpoint, but table query returned: ${error.message}. Make sure supabase-schema.sql has been executed in your Supabase SQL Editor.`,
-        latency: `${latency}ms`
-      });
-    }
-
-    return res.json({
-      success: true,
-      connected: true,
-      provider: 'Supabase Cloud Postgres',
-      status: 'Connected & Healthy',
-      host: process.env.SUPABASE_URL,
-      message: 'Active live connection established with Supabase PostgreSQL cloud database.',
-      latency: `${latency}ms`
-    });
+    const diagnostics = await getDbDiagnostics();
+    res.json(diagnostics);
   } catch (err) {
     res.json({
       success: true,
       connected: false,
+      mode: 'local',
       provider: 'Local Encrypted Storage (db.json)',
       status: 'Active (Local)',
       message: err.message
@@ -108,10 +103,10 @@ router.get('/db-status', async (req, res) => {
   }
 });
 
-// POST /api/admin/clients - Manually create new client with hashed password
+// POST /api/admin/clients - Manually create new client with hashed password (auto-approved)
 router.post('/clients', async (req, res) => {
   try {
-    const { name, email, phone, company, password } = req.body;
+    const { name, email, phone, company, password, approved = true } = req.body;
     if (!name || !email || !password) {
       return res.status(400).json({ success: false, message: 'Name, email, and initial password are required.' });
     }
@@ -120,17 +115,16 @@ router.post('/clients', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long.' });
     }
 
-    const db = readDb();
-    const existing = db.users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
+    const existing = await getUserByEmail(email);
     if (existing) {
       return res.status(400).json({ success: false, message: 'A client with this email address is already registered.' });
     }
 
-    // Hash password with bcrypt
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    const newClient = {
+    const isApproved = Boolean(approved);
+    const newClient = await insertUser({
       id: `usr_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
       name: name.trim(),
       email: email.trim().toLowerCase(),
@@ -138,21 +132,9 @@ router.post('/clients', async (req, res) => {
       company: company ? company.trim() : 'Independent Client',
       password: hashedPassword,
       role: 'client',
+      approved: isApproved,
+      approvedAt: isApproved ? new Date().toISOString() : null,
       createdAt: new Date().toISOString()
-    };
-
-    db.users.push(newClient);
-    writeDb(db);
-
-    // Sync to Supabase if active
-    syncToSupabase('users', {
-      id: newClient.id,
-      name: newClient.name,
-      email: newClient.email,
-      phone: newClient.phone,
-      company: newClient.company,
-      password_hash: newClient.password,
-      role: newClient.role
     });
 
     const { password: _, ...safeClient } = newClient;
@@ -167,6 +149,77 @@ router.post('/clients', async (req, res) => {
   }
 });
 
+// PUT /api/admin/client/:id/approve - Admin approves or revokes a client account
+router.put('/client/:id/approve', async (req, res) => {
+  try {
+    const existing = await getUserById(req.params.id);
+    if (!existing || existing.role !== 'client') {
+      return res.status(404).json({ success: false, message: 'Client not found.' });
+    }
+
+    const approved = req.body.approved !== undefined ? Boolean(req.body.approved) : true;
+    const updated = await updateUserById(req.params.id, {
+      approved,
+      approvedAt: approved ? new Date().toISOString() : null
+    });
+
+    const { password, ...safeClient } = updated;
+    res.json({
+      success: true,
+      message: approved
+        ? `Client ${safeClient.name} has been approved! Their portal is now active.`
+        : `Approval revoked for ${safeClient.name}.`,
+      client: safeClient
+    });
+  } catch (error) {
+    console.error('Admin approve client error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update client approval status.' });
+  }
+});
+
+// PUT /api/admin/client/:id - Admin updates client user details (reflected on client page)
+router.put('/client/:id', async (req, res) => {
+  try {
+    const existing = await getUserById(req.params.id);
+    if (!existing || existing.role !== 'client') {
+      return res.status(404).json({ success: false, message: 'Client not found.' });
+    }
+
+    const { name, email, phone, company, approved } = req.body;
+    const patch = {};
+
+    if (name !== undefined && name.trim()) patch.name = name.trim();
+    if (email !== undefined && email.trim()) {
+      const normalized = email.trim().toLowerCase();
+      if (normalized !== existing.email.toLowerCase()) {
+        const conflict = await getUserByEmail(normalized);
+        if (conflict && conflict.id !== existing.id) {
+          return res.status(409).json({ success: false, message: 'Another client already uses this email address.' });
+        }
+      }
+      patch.email = normalized;
+    }
+    if (phone !== undefined) patch.phone = phone.trim();
+    if (company !== undefined) patch.company = company.trim();
+    if (approved !== undefined) {
+      patch.approved = Boolean(approved);
+      patch.approvedAt = patch.approved ? (existing.approvedAt || new Date().toISOString()) : null;
+    }
+
+    const updated = await updateUserById(req.params.id, patch);
+    const { password, ...safeClient } = updated;
+
+    res.json({
+      success: true,
+      message: `Client details for ${safeClient.name} updated and synced to their user portal.`,
+      client: safeClient
+    });
+  } catch (error) {
+    console.error('Admin update client error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update client details.' });
+  }
+});
+
 // PUT /api/admin/client/:id/password - Admin updates/resets a client's password (hashed)
 router.put('/client/:id/password', async (req, res) => {
   try {
@@ -175,20 +228,18 @@ router.put('/client/:id/password', async (req, res) => {
       return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
     }
 
-    const db = readDb();
-    const clientIndex = db.users.findIndex(u => u.id === req.params.id && u.role === 'client');
-    if (clientIndex === -1) {
+    const existing = await getUserById(req.params.id);
+    if (!existing || existing.role !== 'client') {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(newPassword, salt);
-    db.users[clientIndex].password = hashedPassword;
-    writeDb(db);
+    await updateUserById(req.params.id, { password: hashedPassword });
 
     res.json({
       success: true,
-      message: `Password for ${db.users[clientIndex].name} updated and securely hashed.`
+      message: `Password for ${existing.name} updated and securely hashed.`
     });
   } catch (error) {
     console.error('Admin update password error:', error);
@@ -197,49 +248,47 @@ router.put('/client/:id/password', async (req, res) => {
 });
 
 // DELETE /api/admin/client/:id - Admin deletes a client
-router.delete('/client/:id', (req, res) => {
+router.delete('/client/:id', async (req, res) => {
   try {
-    const db = readDb();
-    const clientIndex = db.users.findIndex(u => u.id === req.params.id && u.role === 'client');
-    if (clientIndex === -1) {
+    const existing = await getUserById(req.params.id);
+    if (!existing || existing.role !== 'client') {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
-    const removedName = db.users[clientIndex].name;
-    db.users.splice(clientIndex, 1);
-    db.projects = db.projects.filter(p => p.clientId !== req.params.id);
-    db.meetings = db.meetings.filter(m => m.clientId !== req.params.id);
-    db.payments = db.payments.filter(p => p.clientId !== req.params.id);
-    db.installments = db.installments.filter(i => i.clientId !== req.params.id);
-
-    writeDb(db);
-    res.json({ success: true, message: `Client ${removedName} and associated data deleted.` });
+    await deleteUserById(req.params.id);
+    res.json({ success: true, message: `Client ${existing.name} and associated data deleted.` });
   } catch (error) {
     console.error('Delete client error:', error);
     res.status(500).json({ success: false, message: 'Failed to delete client.' });
   }
 });
 
-// GET /api/admin/clients
-// Returns list of all clients with their assigned project and payment overview
-router.get('/clients', (req, res) => {
+// GET /api/admin/clients - Returns list of all clients with their assigned project and payment overview
+router.get('/clients', async (req, res) => {
   try {
-    const db = readDb();
-    const clients = db.users
+    const [users, projects, payments, meetings, installments] = await Promise.all([
+      listUsers(),
+      listProjects(),
+      listPayments(),
+      listMeetings(),
+      listInstallments()
+    ]);
+
+    const clients = users
       .filter(u => u.role === 'client')
       .map(client => {
         const { password, ...safeClient } = client;
-        const project = db.projects.find(p => p.clientId === client.id);
-        const payment = db.payments.find(p => p.clientId === client.id);
-        const meetingsCount = db.meetings.filter(m => m.clientId === client.id).length;
-        const installments = db.installments.filter(i => i.clientId === client.id);
+        const project = projects.find(p => p.clientId === client.id);
+        const payment = payments.find(p => p.clientId === client.id);
+        const meetingsCount = meetings.filter(m => m.clientId === client.id).length;
+        const clientInsts = installments.filter(i => i.clientId === client.id);
 
         return {
           ...safeClient,
           project: project || null,
           payment: payment || null,
           meetingsCount,
-          installmentsCount: installments.length
+          installmentsCount: clientInsts.length
         };
       });
 
@@ -251,27 +300,28 @@ router.get('/clients', (req, res) => {
 });
 
 // GET /api/admin/client/:id
-router.get('/client/:id', (req, res) => {
+router.get('/client/:id', async (req, res) => {
   try {
-    const db = readDb();
-    const client = db.users.find(u => u.id === req.params.id && u.role === 'client');
-    if (!client) {
+    const client = await getUserById(req.params.id);
+    if (!client || client.role !== 'client') {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
     const { password, ...safeClient } = client;
-    const project = db.projects.find(p => p.clientId === client.id) || null;
-    const payment = db.payments.find(p => p.clientId === client.id) || null;
-    const meetings = db.meetings.filter(m => m.clientId === client.id);
-    const installments = db.installments.filter(i => i.clientId === client.id);
+    const [project, payment, meetings, installments] = await Promise.all([
+      getProjectByClientId(client.id),
+      getPaymentByClientId(client.id),
+      listMeetings(client.id),
+      listInstallments(client.id)
+    ]);
 
     res.json({
       success: true,
       client: safeClient,
-      project,
-      payment,
-      meetings,
-      installments
+      project: project || null,
+      payment: payment || null,
+      meetings: meetings || [],
+      installments: installments || []
     });
   } catch (error) {
     console.error('Error fetching client details:', error);
@@ -280,42 +330,31 @@ router.get('/client/:id', (req, res) => {
 });
 
 // POST /api/admin/projects - Assign or create project for a client
-router.post('/projects', (req, res) => {
+router.post('/projects', async (req, res) => {
   try {
     const { clientId, name, description, status, progress } = req.body;
     if (!clientId || !name) {
       return res.status(400).json({ success: false, message: 'Client ID and Project Name are required.' });
     }
 
-    const db = readDb();
-    const client = db.users.find(u => u.id === clientId && u.role === 'client');
-    if (!client) {
+    const client = await getUserById(clientId);
+    if (!client || client.role !== 'client') {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
-    let existingProj = db.projects.find(p => p.clientId === clientId);
-    if (existingProj) {
-      existingProj.name = name;
-      existingProj.description = description || existingProj.description;
-      existingProj.status = status || existingProj.status;
-      existingProj.progress = progress !== undefined ? Math.min(100, Math.max(0, Number(progress))) : existingProj.progress;
-      existingProj.lastUpdated = new Date().toISOString();
-    } else {
-      existingProj = {
-        id: `proj_${Date.now()}`,
-        clientId,
-        name,
-        description: description || '',
-        status: status || 'In Progress',
-        progress: progress !== undefined ? Math.min(100, Math.max(0, Number(progress))) : 0,
-        lastUpdated: new Date().toISOString(),
-        milestones: []
-      };
-      db.projects.push(existingProj);
-    }
+    const existingProj = await getProjectByClientId(clientId);
+    const savedProject = await upsertProject({
+      id: existingProj ? existingProj.id : `proj_${Date.now()}`,
+      clientId,
+      name: name.trim(),
+      description: description !== undefined ? description : (existingProj ? existingProj.description : ''),
+      status: status || (existingProj ? existingProj.status : 'In Progress'),
+      progress: progress !== undefined ? Math.min(100, Math.max(0, Number(progress))) : (existingProj ? existingProj.progress : 0),
+      milestones: existingProj ? existingProj.milestones : [],
+      lastUpdated: new Date().toISOString()
+    });
 
-    writeDb(db);
-    res.json({ success: true, message: 'Project saved successfully.', project: existingProj });
+    res.json({ success: true, message: 'Project saved successfully.', project: savedProject });
   } catch (error) {
     console.error('Project save error:', error);
     res.status(500).json({ success: false, message: 'Failed to save project.' });
@@ -323,26 +362,22 @@ router.post('/projects', (req, res) => {
 });
 
 // PUT /api/admin/projects/:id - Update project progress percentage and status
-router.put('/projects/:id', (req, res) => {
+router.put('/projects/:id', async (req, res) => {
   try {
     const { name, description, status, progress } = req.body;
-    const db = readDb();
-    const projIndex = db.projects.findIndex(p => p.id === req.params.id);
-
-    if (projIndex === -1) {
+    const existing = await getProjectById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
-    if (name !== undefined) db.projects[projIndex].name = name;
-    if (description !== undefined) db.projects[projIndex].description = description;
-    if (status !== undefined) db.projects[projIndex].status = status;
-    if (progress !== undefined) {
-      db.projects[projIndex].progress = Math.min(100, Math.max(0, Number(progress)));
-    }
-    db.projects[projIndex].lastUpdated = new Date().toISOString();
+    const patch = {};
+    if (name !== undefined) patch.name = name;
+    if (description !== undefined) patch.description = description;
+    if (status !== undefined) patch.status = status;
+    if (progress !== undefined) patch.progress = Math.min(100, Math.max(0, Number(progress)));
 
-    writeDb(db);
-    res.json({ success: true, message: 'Project updated successfully.', project: db.projects[projIndex] });
+    const updated = await updateProjectById(req.params.id, patch);
+    res.json({ success: true, message: 'Project updated successfully.', project: updated });
   } catch (error) {
     console.error('Update project error:', error);
     res.status(500).json({ success: false, message: 'Failed to update project.' });
@@ -350,35 +385,29 @@ router.put('/projects/:id', (req, res) => {
 });
 
 // POST /api/admin/projects/:id/milestones - Add milestone
-router.post('/projects/:id/milestones', (req, res) => {
+router.post('/projects/:id/milestones', async (req, res) => {
   try {
     const { title, date, completed } = req.body;
     if (!title) {
       return res.status(400).json({ success: false, message: 'Milestone title is required.' });
     }
 
-    const db = readDb();
-    const projIndex = db.projects.findIndex(p => p.id === req.params.id);
-    if (projIndex === -1) {
+    const existing = await getProjectById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
     const newMilestone = {
-      id: `m_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `m_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       title: title.trim(),
       date: date || new Date().toISOString().split('T')[0],
       completed: Boolean(completed)
     };
 
-    if (!Array.isArray(db.projects[projIndex].milestones)) {
-      db.projects[projIndex].milestones = [];
-    }
+    const milestones = Array.isArray(existing.milestones) ? [...existing.milestones, newMilestone] : [newMilestone];
+    const updated = await updateProjectById(req.params.id, { milestones });
 
-    db.projects[projIndex].milestones.push(newMilestone);
-    db.projects[projIndex].lastUpdated = new Date().toISOString();
-
-    writeDb(db);
-    res.json({ success: true, message: 'Milestone added.', milestone: newMilestone, project: db.projects[projIndex] });
+    res.json({ success: true, message: 'Milestone added.', milestone: newMilestone, project: updated });
   } catch (error) {
     console.error('Add milestone error:', error);
     res.status(500).json({ success: false, message: 'Failed to add milestone.' });
@@ -386,28 +415,26 @@ router.post('/projects/:id/milestones', (req, res) => {
 });
 
 // PUT /api/admin/projects/:id/milestones/:mId - Edit or toggle milestone
-router.put('/projects/:id/milestones/:mId', (req, res) => {
+router.put('/projects/:id/milestones/:mId', async (req, res) => {
   try {
     const { title, date, completed } = req.body;
-    const db = readDb();
-    const projIndex = db.projects.findIndex(p => p.id === req.params.id);
-    if (projIndex === -1) {
+    const existing = await getProjectById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
-    const milestoneIndex = db.projects[projIndex].milestones.findIndex(m => m.id === req.params.mId);
+    const milestones = Array.isArray(existing.milestones) ? [...existing.milestones] : [];
+    const milestoneIndex = milestones.findIndex(m => m.id === req.params.mId);
     if (milestoneIndex === -1) {
       return res.status(404).json({ success: false, message: 'Milestone not found.' });
     }
 
-    if (title !== undefined) db.projects[projIndex].milestones[milestoneIndex].title = title;
-    if (date !== undefined) db.projects[projIndex].milestones[milestoneIndex].date = date;
-    if (completed !== undefined) db.projects[projIndex].milestones[milestoneIndex].completed = Boolean(completed);
+    if (title !== undefined) milestones[milestoneIndex].title = title;
+    if (date !== undefined) milestones[milestoneIndex].date = date;
+    if (completed !== undefined) milestones[milestoneIndex].completed = Boolean(completed);
 
-    db.projects[projIndex].lastUpdated = new Date().toISOString();
-
-    writeDb(db);
-    res.json({ success: true, message: 'Milestone updated.', project: db.projects[projIndex] });
+    const updated = await updateProjectById(req.params.id, { milestones });
+    res.json({ success: true, message: 'Milestone updated.', project: updated });
   } catch (error) {
     console.error('Update milestone error:', error);
     res.status(500).json({ success: false, message: 'Failed to update milestone.' });
@@ -415,19 +442,17 @@ router.put('/projects/:id/milestones/:mId', (req, res) => {
 });
 
 // DELETE /api/admin/projects/:id/milestones/:mId - Delete milestone
-router.delete('/projects/:id/milestones/:mId', (req, res) => {
+router.delete('/projects/:id/milestones/:mId', async (req, res) => {
   try {
-    const db = readDb();
-    const projIndex = db.projects.findIndex(p => p.id === req.params.id);
-    if (projIndex === -1) {
+    const existing = await getProjectById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
-    db.projects[projIndex].milestones = db.projects[projIndex].milestones.filter(m => m.id !== req.params.mId);
-    db.projects[projIndex].lastUpdated = new Date().toISOString();
+    const milestones = (existing.milestones || []).filter(m => m.id !== req.params.mId);
+    const updated = await updateProjectById(req.params.id, { milestones });
 
-    writeDb(db);
-    res.json({ success: true, message: 'Milestone deleted.', project: db.projects[projIndex] });
+    res.json({ success: true, message: 'Milestone deleted.', project: updated });
   } catch (error) {
     console.error('Delete milestone error:', error);
     res.status(500).json({ success: false, message: 'Failed to delete milestone.' });
@@ -435,18 +460,16 @@ router.delete('/projects/:id/milestones/:mId', (req, res) => {
 });
 
 // GET /api/admin/meetings - List meetings
-router.get('/meetings', (req, res) => {
+router.get('/meetings', async (req, res) => {
   try {
-    const db = readDb();
-    const clientId = req.query.clientId;
-
-    let meetings = db.meetings;
-    if (clientId) {
-      meetings = meetings.filter(m => m.clientId === clientId);
-    }
+    const clientId = req.query.clientId || null;
+    const [meetings, users] = await Promise.all([
+      listMeetings(clientId),
+      listUsers()
+    ]);
 
     const enriched = meetings.map(m => {
-      const client = db.users.find(u => u.id === m.clientId);
+      const client = users.find(u => u.id === m.clientId);
       return {
         ...m,
         clientName: client ? client.name : 'Unknown',
@@ -464,7 +487,7 @@ router.get('/meetings', (req, res) => {
 });
 
 // POST /api/admin/meetings - Upload and schedule meeting for a client
-router.post('/meetings', (req, res) => {
+router.post('/meetings', async (req, res) => {
   try {
     const { clientId, title, date, time, meetingLink, notes } = req.body;
 
@@ -472,25 +495,22 @@ router.post('/meetings', (req, res) => {
       return res.status(400).json({ success: false, message: 'Client, Title, Date, and Time are required.' });
     }
 
-    const db = readDb();
-    const client = db.users.find(u => u.id === clientId && u.role === 'client');
-    if (!client) {
+    const client = await getUserById(clientId);
+    if (!client || client.role !== 'client') {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
-    const newMeeting = {
-      id: `meet_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+    const newMeeting = await insertMeeting({
+      id: `meet_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       clientId,
       title: title.trim(),
       date,
       time,
       meetingLink: meetingLink ? meetingLink.trim() : 'https://meet.google.com/ptg-consultation',
       notes: notes ? notes.trim() : '',
+      status: 'Scheduled',
       createdAt: new Date().toISOString()
-    };
-
-    db.meetings.push(newMeeting);
-    writeDb(db);
+    });
 
     res.status(201).json({
       success: true,
@@ -508,25 +528,24 @@ router.post('/meetings', (req, res) => {
 });
 
 // PUT /api/admin/meetings/:id - Edit meeting
-router.put('/meetings/:id', (req, res) => {
+router.put('/meetings/:id', async (req, res) => {
   try {
     const { title, date, time, meetingLink, notes, clientId } = req.body;
-    const db = readDb();
-    const index = db.meetings.findIndex(m => m.id === req.params.id);
-
-    if (index === -1) {
+    const existing = await getMeetingById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Meeting not found.' });
     }
 
-    if (clientId) db.meetings[index].clientId = clientId;
-    if (title) db.meetings[index].title = title.trim();
-    if (date) db.meetings[index].date = date;
-    if (time) db.meetings[index].time = time;
-    if (meetingLink !== undefined) db.meetings[index].meetingLink = meetingLink.trim();
-    if (notes !== undefined) db.meetings[index].notes = notes.trim();
+    const patch = {};
+    if (clientId) patch.clientId = clientId;
+    if (title) patch.title = title.trim();
+    if (date) patch.date = date;
+    if (time) patch.time = time;
+    if (meetingLink !== undefined) patch.meetingLink = meetingLink.trim();
+    if (notes !== undefined) patch.notes = notes.trim();
 
-    writeDb(db);
-    res.json({ success: true, message: 'Meeting updated successfully.', meeting: db.meetings[index] });
+    const updated = await updateMeetingById(req.params.id, patch);
+    res.json({ success: true, message: 'Meeting updated successfully.', meeting: updated });
   } catch (error) {
     console.error('Update meeting error:', error);
     res.status(500).json({ success: false, message: 'Failed to update meeting.' });
@@ -534,17 +553,12 @@ router.put('/meetings/:id', (req, res) => {
 });
 
 // DELETE /api/admin/meetings/:id - Delete meeting
-router.delete('/meetings/:id', (req, res) => {
+router.delete('/meetings/:id', async (req, res) => {
   try {
-    const db = readDb();
-    const initialCount = db.meetings.length;
-    db.meetings = db.meetings.filter(m => m.id !== req.params.id);
-
-    if (db.meetings.length === initialCount) {
+    const deleted = await deleteMeetingById(req.params.id);
+    if (!deleted) {
       return res.status(404).json({ success: false, message: 'Meeting not found.' });
     }
-
-    writeDb(db);
     res.json({ success: true, message: 'Meeting deleted successfully.' });
   } catch (error) {
     console.error('Delete meeting error:', error);
@@ -553,10 +567,10 @@ router.delete('/meetings/:id', (req, res) => {
 });
 
 // POST /api/admin/payments/setup
-// Set total amount, enable EMI plan, set due dates
-router.post('/payments/setup', (req, res) => {
+// Set total amount, enable EMI plan, set due dates (hidden on client page unless showToClient is true)
+router.post('/payments/setup', async (req, res) => {
   try {
-    const { clientId, totalAmount, dueDates } = req.body;
+    const { clientId, totalAmount, dueDates, showToClient = false } = req.body;
 
     if (!clientId || !totalAmount) {
       return res.status(400).json({ success: false, message: 'Client ID and total amount are required.' });
@@ -567,24 +581,20 @@ router.post('/payments/setup', (req, res) => {
       return res.status(400).json({ success: false, message: 'Please provide a valid total amount.' });
     }
 
-    const db = readDb();
-    let payment = db.payments.find(p => p.clientId === clientId);
-    const project = db.projects.find(p => p.clientId === clientId);
+    const [existingPayment, project] = await Promise.all([
+      getPaymentByClientId(clientId),
+      getProjectByClientId(clientId)
+    ]);
 
-    // Calculate installment amount (split equally into 3)
     const installmentAmount = Math.round(total / 3);
     const remainder = total - (installmentAmount * 2);
 
-    // Default dates if not provided
     const today = new Date();
     const d1 = dueDates && dueDates[0] ? dueDates[0] : new Date(today.getTime() + 7 * 86400000).toISOString().split('T')[0];
     const d2 = dueDates && dueDates[1] ? dueDates[1] : new Date(today.getTime() + 37 * 86400000).toISOString().split('T')[0];
     const d3 = dueDates && dueDates[2] ? dueDates[2] : new Date(today.getTime() + 67 * 86400000).toISOString().split('T')[0];
 
-    // Remove existing installments for this client
-    db.installments = db.installments.filter(i => i.clientId !== clientId);
-
-    const paymentId = payment ? payment.id : `pay_${Date.now()}`;
+    const paymentId = existingPayment ? existingPayment.id : `pay_${Date.now()}`;
 
     const newInstallments = [
       {
@@ -612,42 +622,33 @@ router.post('/payments/setup', (req, res) => {
         paymentId,
         clientId,
         installmentNumber: 3,
-        amount: remainder, // Ensures total matches exactly
+        amount: remainder,
         dueDate: d3,
         paidDate: null,
         status: 'Pending'
       }
     ];
 
-    if (payment) {
-      payment.totalAmount = total;
-      payment.amountPaid = 0;
-      payment.balance = total;
-      payment.emiEnabled = true;
-      payment.history = [];
-    } else {
-      payment = {
-        id: paymentId,
-        clientId,
-        projectId: project ? project.id : null,
-        totalAmount: total,
-        amountPaid: 0,
-        balance: total,
-        emiEnabled: true,
-        createdAt: new Date().toISOString(),
-        history: []
-      };
-      db.payments.push(payment);
-    }
+    const savedPayment = await upsertPayment({
+      id: paymentId,
+      clientId,
+      projectId: project ? project.id : null,
+      totalAmount: total,
+      amountPaid: 0,
+      balance: total,
+      emiEnabled: true,
+      showToClient: Boolean(showToClient),
+      createdAt: existingPayment ? existingPayment.createdAt : new Date().toISOString(),
+      history: []
+    });
 
-    db.installments.push(...newInstallments);
-    writeDb(db);
+    const savedInstallments = await replaceClientInstallments(clientId, newInstallments);
 
     res.json({
       success: true,
-      message: 'EMI milestone plan configured successfully.',
-      payment,
-      installments: newInstallments
+      message: 'Milestone EMI schedule configured successfully.',
+      payment: savedPayment,
+      installments: savedInstallments
     });
   } catch (error) {
     console.error('Setup payments error:', error);
@@ -655,61 +656,86 @@ router.post('/payments/setup', (req, res) => {
   }
 });
 
+// PUT /api/admin/payments/:clientId/visibility - Toggle whether EMI details appear on client portal
+router.put('/payments/:clientId/visibility', async (req, res) => {
+  try {
+    const existing = await getPaymentByClientId(req.params.clientId);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Configure a payment plan for this client first.' });
+    }
+
+    const showToClient = Boolean(req.body.showToClient);
+    const updated = await upsertPayment({
+      ...existing,
+      showToClient
+    });
+
+    res.json({
+      success: true,
+      message: showToClient
+        ? 'EMI & payment details are now visible on this client portal.'
+        : 'EMI & payment details are hidden from this client portal.',
+      payment: updated
+    });
+  } catch (error) {
+    console.error('Toggle payment visibility error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update client payment visibility.' });
+  }
+});
+
 // PUT /api/admin/installments/:id/status
-// Mark installment as Paid / Pending / Overdue & update payment totals and history
-router.put('/installments/:id/status', (req, res) => {
+router.put('/installments/:id/status', async (req, res) => {
   try {
     const { status, paidDate } = req.body;
     if (!['Paid', 'Pending', 'Overdue'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Status must be Paid, Pending, or Overdue.' });
     }
 
-    const db = readDb();
-    const instIndex = db.installments.findIndex(i => i.id === req.params.id);
-    if (instIndex === -1) {
+    const existingInst = await getInstallmentById(req.params.id);
+    if (!existingInst) {
       return res.status(404).json({ success: false, message: 'Installment not found.' });
     }
 
-    const inst = db.installments[instIndex];
-    const prevStatus = inst.status;
-    inst.status = status;
+    const prevStatus = existingInst.status;
+    const nextPaidDate = status === 'Paid' ? (paidDate || new Date().toISOString().split('T')[0]) : null;
+    const updatedInst = await updateInstallmentById(req.params.id, { status, paidDate: nextPaidDate });
 
-    if (status === 'Paid') {
-      inst.paidDate = paidDate || new Date().toISOString().split('T')[0];
-    } else {
-      inst.paidDate = null;
-    }
+    const [clientInstallments, existingPayment] = await Promise.all([
+      listInstallments(existingInst.clientId),
+      getPaymentByClientId(existingInst.clientId)
+    ]);
 
-    // Recalculate payment totals for the client
-    const clientInstallments = db.installments.filter(i => i.clientId === inst.clientId);
     const paidSum = clientInstallments
       .filter(i => i.status === 'Paid')
-      .reduce((acc, curr) => acc + curr.amount, 0);
+      .reduce((acc, curr) => acc + Number(curr.amount || 0), 0);
 
-    const paymentIndex = db.payments.findIndex(p => p.clientId === inst.clientId);
-    if (paymentIndex !== -1) {
-      db.payments[paymentIndex].amountPaid = paidSum;
-      db.payments[paymentIndex].balance = Math.max(0, db.payments[paymentIndex].totalAmount - paidSum);
-
-      // If newly marked paid, append to history
+    let updatedPayment = null;
+    if (existingPayment) {
+      const history = Array.isArray(existingPayment.history) ? [...existingPayment.history] : [];
       if (status === 'Paid' && prevStatus !== 'Paid') {
-        db.payments[paymentIndex].history.push({
+        history.push({
           id: `tx_${Date.now()}`,
-          date: inst.paidDate,
-          amount: inst.amount,
+          date: nextPaidDate,
+          amount: existingInst.amount,
           method: 'Admin Verification / Portal Receipt',
           status: 'Completed',
-          receiptNo: `PTG-EMI-${inst.installmentNumber}-${Date.now().toString().slice(-4)}`
+          receiptNo: `PTG-EMI-${existingInst.installmentNumber}-${Date.now().toString().slice(-4)}`
         });
       }
+
+      updatedPayment = await upsertPayment({
+        ...existingPayment,
+        amountPaid: paidSum,
+        balance: Math.max(0, Number(existingPayment.totalAmount) - paidSum),
+        history
+      });
     }
 
-    writeDb(db);
     res.json({
       success: true,
-      message: `Installment #${inst.installmentNumber} marked as ${status}.`,
-      installment: inst,
-      payment: paymentIndex !== -1 ? db.payments[paymentIndex] : null
+      message: `Installment #${existingInst.installmentNumber} marked as ${status}.`,
+      installment: updatedInst,
+      payment: updatedPayment
     });
   } catch (error) {
     console.error('Update installment error:', error);
@@ -725,26 +751,26 @@ router.post('/send-payment-due-email', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Client ID is required.' });
     }
 
-    const db = readDb();
-    const client = db.users.find(u => u.id === clientId && u.role === 'client');
-    if (!client) {
+    const client = await getUserById(clientId);
+    if (!client || client.role !== 'client') {
       return res.status(404).json({ success: false, message: 'Client not found.' });
     }
 
-    const project = db.projects.find(p => p.clientId === client.id);
-    const payment = db.payments.find(p => p.clientId === client.id);
-    const clientInstallments = db.installments.filter(i => i.clientId === client.id);
+    const [project, payment, clientInstallments] = await Promise.all([
+      getProjectByClientId(client.id),
+      getPaymentByClientId(client.id),
+      listInstallments(client.id)
+    ]);
 
-    // Identify target installment
     let targetInstallment = null;
     if (installmentId) {
       targetInstallment = clientInstallments.find(i => i.id === installmentId);
     }
     if (!targetInstallment) {
-      // Find first Overdue or Pending installment
-      targetInstallment = clientInstallments.find(i => i.status === 'Overdue') ||
-                          clientInstallments.find(i => i.status === 'Pending') ||
-                          clientInstallments[0];
+      targetInstallment =
+        clientInstallments.find(i => i.status === 'Overdue') ||
+        clientInstallments.find(i => i.status === 'Pending') ||
+        clientInstallments[0];
     }
 
     const amount = targetInstallment ? targetInstallment.amount : (payment ? payment.balance : 0);
@@ -752,7 +778,6 @@ router.post('/send-payment-due-email', async (req, res) => {
     const dueDate = targetInstallment ? targetInstallment.dueDate : new Date().toISOString().split('T')[0];
     const status = targetInstallment ? targetInstallment.status : 'Pending';
 
-    // Dispatch email
     const emailResult = await sendPaymentDueReminder({
       clientEmail: client.email,
       clientName: client.name,
@@ -769,21 +794,17 @@ router.post('/send-payment-due-email', async (req, res) => {
       customNote
     });
 
-    // Record notice in payment history for audit logging
     if (payment) {
-      const paymentIndex = db.payments.findIndex(p => p.clientId === client.id);
-      if (paymentIndex !== -1) {
-        db.payments[paymentIndex].history = db.payments[paymentIndex].history || [];
-        db.payments[paymentIndex].history.push({
-          id: `notice_${Date.now()}`,
-          date: new Date().toISOString().split('T')[0],
-          amount: amount,
-          method: 'Email Notice Sent (pgtpaverasa3@gmail.com)',
-          status: 'Notice Dispatched',
-          receiptNo: emailResult.refId
-        });
-        writeDb(db);
-      }
+      const history = Array.isArray(payment.history) ? [...payment.history] : [];
+      history.push({
+        id: `notice_${Date.now()}`,
+        date: new Date().toISOString().split('T')[0],
+        amount,
+        method: 'Email Notice Sent (pgtpaverasa3@gmail.com)',
+        status: 'Notice Dispatched',
+        receiptNo: emailResult.refId
+      });
+      await upsertPayment({ ...payment, history });
     }
 
     res.json({

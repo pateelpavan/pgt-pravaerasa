@@ -52,6 +52,8 @@ export const api = {
   getAdminClients: () => request('/admin/clients', { method: 'GET' }),
   getAdminClientDetails: (id) => request(`/admin/client/${id}`, { method: 'GET' }),
   createAdminClient: (payload) => request('/admin/clients', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAdminClient: (id, payload) => request(`/admin/client/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  approveClient: (id, payload) => request(`/admin/client/${id}/approve`, { method: 'PUT', body: JSON.stringify(payload) }),
   updateClientPassword: (id, payload) => request(`/admin/client/${id}/password`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteClient: (id) => request(`/admin/client/${id}`, { method: 'DELETE' }),
   saveProject: (payload) => request('/admin/projects', { method: 'POST', body: JSON.stringify(payload) }),
@@ -64,6 +66,7 @@ export const api = {
   updateMeeting: (id, payload) => request(`/admin/meetings/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteMeeting: (id) => request(`/admin/meetings/${id}`, { method: 'DELETE' }),
   setupPaymentPlan: (payload) => request('/admin/payments/setup', { method: 'POST', body: JSON.stringify(payload) }),
+  togglePaymentVisibility: (clientId, payload) => request(`/admin/payments/${clientId}/visibility`, { method: 'PUT', body: JSON.stringify(payload) }),
   updateInstallmentStatus: (id, payload) => request(`/admin/installments/${id}/status`, { method: 'PUT', body: JSON.stringify(payload) }),
   sendPaymentDueEmail: (payload) => request('/admin/send-payment-due-email', { method: 'POST', body: JSON.stringify(payload) }),
 

@@ -1,9 +1,9 @@
 const express = require('express');
 const router = express.Router();
-const { readDb, writeDb } = require('../db');
+const { insertContact, listContacts } = require('../db');
 
 // POST /api/contact - Submit contact form
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   try {
     const { name, email, phone, message } = req.body;
 
@@ -16,13 +16,8 @@ router.post('/', (req, res) => {
       return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
     }
 
-    const db = readDb();
-    if (!Array.isArray(db.contacts)) {
-      db.contacts = [];
-    }
-
     const newContact = {
-      id: `cnt_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `cnt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       name: name.trim(),
       email: email.trim().toLowerCase(),
       phone: phone ? phone.trim() : '',
@@ -31,8 +26,7 @@ router.post('/', (req, res) => {
       status: 'New'
     };
 
-    db.contacts.push(newContact);
-    writeDb(db);
+    await insertContact(newContact);
 
     res.status(201).json({
       success: true,
@@ -45,10 +39,10 @@ router.post('/', (req, res) => {
 });
 
 // GET /api/contact - (admin or internal view)
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const db = readDb();
-    res.json({ success: true, contacts: db.contacts || [] });
+    const contacts = await listContacts();
+    res.json({ success: true, contacts: contacts || [] });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to load inquiries.' });
   }

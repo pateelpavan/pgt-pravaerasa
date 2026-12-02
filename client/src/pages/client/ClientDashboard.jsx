@@ -3,20 +3,22 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import PaymentCalendar from '../../components/PaymentCalendar';
 import MeetingCalendar from '../../components/MeetingCalendar';
-import { 
-  LayoutDashboard, 
-  Layers, 
-  CheckCircle2, 
-  Clock, 
-  CreditCard, 
-  Video, 
-  User, 
-  Lock, 
-  AlertCircle, 
-  Building, 
-  RefreshCw, 
-  Edit2, 
-  Check 
+import {
+  LayoutDashboard,
+  Layers,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Video,
+  User,
+  Lock,
+  AlertCircle,
+  Building,
+  RefreshCw,
+  Edit2,
+  Check,
+  ShieldAlert,
+  ShieldCheck
 } from 'lucide-react';
 
 export default function ClientDashboard() {
@@ -53,11 +55,14 @@ export default function ClientDashboard() {
       const res = await api.getClientDashboard();
       if (res.success && res.data) {
         setDashboardData(res.data);
-        setProfileForm({
-          name: res.data.profile.name || '',
-          phone: res.data.profile.phone || '',
-          company: res.data.profile.company || ''
-        });
+        if (res.data.profile) {
+          updateCurrentUser(res.data.profile);
+          setProfileForm({
+            name: res.data.profile.name || '',
+            phone: res.data.profile.phone || '',
+            company: res.data.profile.company || ''
+          });
+        }
       }
     } catch (err) {
       console.error('Failed to load dashboard:', err);
@@ -74,6 +79,7 @@ export default function ClientDashboard() {
 
   const handleRefresh = () => {
     setRefreshing(true);
+    setErrorMsg('');
     fetchDashboard();
   };
 
@@ -119,6 +125,7 @@ export default function ClientDashboard() {
       setProfileSuccess('Profile details updated.');
       updateCurrentUser(res.user);
       setIsEditingProfile(false);
+      fetchDashboard();
     } catch (err) {
       alert(err.message || 'Failed to update profile.');
     } finally {
@@ -135,27 +142,126 @@ export default function ClientDashboard() {
     );
   }
 
+  const profile = dashboardData?.profile || user;
+  const isApproved = dashboardData?.approved === true || profile?.approved === true;
   const { project, meetings = [], payment, installments = [] } = dashboardData || {};
+  const showPayments = Boolean(isApproved && payment && payment.showToClient === true);
+
+  // If account is NOT approved by Admin yet, hide ALL project, EMI, payment, and meeting data
+  if (!isApproved) {
+    return (
+      <div className="py-10 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto space-y-6 bg-[#f8fafc]">
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-10 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-700 bg-amber-50 px-3 py-1 rounded-full border border-amber-200 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-600" />
+                  Pending Admin Approval
+                </span>
+                <span className="text-xs text-slate-400 font-medium">ID: {profile?.id}</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-['Outfit']">
+                Welcome, {profile?.name}
+              </h1>
+              <p className="text-sm text-slate-600 font-medium flex items-center gap-2">
+                <Building className="w-4 h-4 text-orange-600" />
+                <span>{profile?.company || 'Registered Client'}</span>
+              </p>
+            </div>
+
+            <button
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Checking Status...' : 'Check Approval Status'}</span>
+            </button>
+          </div>
+
+          {errorMsg && (
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <div className="p-6 sm:p-8 rounded-3xl bg-amber-50/50 border border-amber-200/80 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
+              <ShieldAlert className="w-7 h-7" />
+            </div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 font-['Outfit']">
+              Your Account is Awaiting Administrator Approval
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed font-medium">
+              Your registration has been received. To protect your workspace, project details, milestones, and updates remain hidden until our administrator approves your account and updates your details from the Admin Panel.
+            </p>
+          </div>
+
+          {/* Registered Details Summary */}
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3 text-xs">
+            <h3 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] pb-2 border-b border-slate-200">
+              Your Submitted Account Details
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <span className="text-slate-500 block">Full Name</span>
+                <span className="font-bold text-slate-900">{profile?.name}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Business Email</span>
+                <span className="font-bold text-orange-600">{profile?.email}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Phone Number</span>
+                <span className="font-bold text-slate-900">{profile?.phone || 'Not provided'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Company</span>
+                <span className="font-bold text-slate-900">{profile?.company || 'Not provided'}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Approved Client View
+  const tabs = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'project', label: 'Project & Milestones', icon: Layers },
+    { id: 'meetings', label: 'Scheduled Meetings', icon: Video },
+    ...(showPayments ? [{ id: 'payments', label: 'Payments & EMI', icon: CreditCard }] : []),
+    { id: 'profile', label: 'Profile & Security', icon: User }
+  ];
+
+  const currentTab = !showPayments && activeTab === 'payments' ? 'overview' : activeTab;
 
   return (
     <div className="py-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-8 bg-[#f8fafc]">
-      
+
       {/* 1. Dashboard Welcome & Overview Bar */}
       <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm relative overflow-hidden">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-orange-600 bg-orange-50 px-3 py-0.5 rounded-full border border-orange-200">
                 Client Portal
               </span>
-              <span className="text-xs text-slate-400 font-medium">• Account ID: {user?.id}</span>
+              <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                Approved by Admin
+              </span>
+              <span className="text-xs text-slate-400 font-medium">• Account ID: {profile?.id}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-['Outfit']">
-              Welcome back, {user?.name}
+              Welcome back, {profile?.name}
             </h1>
             <p className="text-sm text-slate-600 font-medium flex items-center gap-2">
               <Building className="w-4 h-4 text-orange-600" />
-              <span>{user?.company || 'Enterprise Partner'}</span>
+              <span>{profile?.company || 'Enterprise Partner'}</span>
             </p>
           </div>
 
@@ -163,7 +269,7 @@ export default function ClientDashboard() {
             <button
               onClick={handleRefresh}
               disabled={refreshing}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-all shadow-sm"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-slate-50 border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-all shadow-sm active:scale-95 cursor-pointer"
               title="Refresh Data"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-orange-500' : ''}`} />
@@ -172,9 +278,9 @@ export default function ClientDashboard() {
           </div>
         </div>
 
-        {/* Quick KPI Cards Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-8 pt-6 border-t border-slate-100">
-          
+        {/* Quick KPI Cards Grid — EMI/Payment cards ONLY rendered if Admin explicitly enabled them */}
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${showPayments ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4 mt-8 pt-6 border-t border-slate-100`}>
+
           <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200">
             <span className="text-xs font-semibold text-slate-500">Project Progress</span>
             <div className="flex items-baseline justify-between mt-1">
@@ -182,7 +288,7 @@ export default function ClientDashboard() {
                 {project?.progress || 0}%
               </span>
               <span className="text-[11px] font-bold text-slate-500">
-                {project?.status || 'Active'}
+                {project?.id ? project.status : 'Awaiting Admin Update'}
               </span>
             </div>
             <div className="w-full bg-slate-200 h-2 rounded-full mt-2.5 overflow-hidden">
@@ -194,59 +300,58 @@ export default function ClientDashboard() {
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200">
-            <span className="text-xs font-semibold text-slate-500">Total Project Value</span>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-2xl font-black text-slate-900 font-['Outfit']">
-                ₹{(payment?.totalAmount || 0).toLocaleString('en-IN')}
+            <span className="text-xs font-semibold text-slate-500">Assigned Project</span>
+            <div className="flex items-baseline justify-between mt-1 gap-2">
+              <span className="text-base sm:text-lg font-black text-slate-900 font-['Outfit'] truncate">
+                {project?.id ? project.name : 'Not Assigned Yet'}
               </span>
-              <span className="text-[11px] font-bold text-orange-600">Fixed Scope</span>
             </div>
-            <p className="text-[11px] text-slate-500 mt-1 font-medium">Distributed via Milestone EMI</p>
+            <p className="text-[11px] text-slate-500 mt-1.5 font-medium">
+              {project?.id ? `${(project.milestones || []).length} Milestone(s) configured` : 'Updated via Admin Panel'}
+            </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200">
-            <span className="text-xs font-semibold text-slate-500">Amount Paid</span>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-2xl font-black text-emerald-600 font-['Outfit']">
-                ₹{(payment?.amountPaid || 0).toLocaleString('en-IN')}
-              </span>
-              <span className="text-[11px] font-bold text-emerald-700">
-                {payment?.totalAmount ? Math.round((payment.amountPaid / payment.totalAmount) * 100) : 0}% Paid
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1 font-medium">Verified Receipts on Record</p>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200">
-            <span className="text-xs font-semibold text-slate-500">Balance Remaining</span>
+            <span className="text-xs font-semibold text-slate-500">Scheduled Meetings</span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-2xl font-black text-amber-600 font-['Outfit']">
-                ₹{(payment?.balance || 0).toLocaleString('en-IN')}
+                {meetings.length}
               </span>
-              <span className="text-[11px] font-bold text-amber-700">Pending EMI</span>
+              <span className="text-[11px] font-bold text-amber-700">Upcoming Syncs</span>
             </div>
-            <p className="text-[11px] text-slate-500 mt-1 font-medium">Tied to Milestone Deliveries</p>
+            <p className="text-[11px] text-slate-500 mt-1.5 font-medium">Synchronized by PTG Admin</p>
           </div>
+
+          {showPayments && (
+            <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200">
+              <span className="text-xs font-semibold text-slate-500">Payment Summary</span>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-2xl font-black text-emerald-600 font-['Outfit']">
+                  ₹{(payment?.amountPaid || 0).toLocaleString('en-IN')}
+                </span>
+                <span className="text-[11px] font-bold text-amber-700">
+                  ₹{(payment?.balance || 0).toLocaleString('en-IN')} Balance
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5 font-medium">
+                Total: ₹{(payment?.totalAmount || 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+          )}
 
         </div>
       </div>
 
       {/* 2. Navigation Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200">
-        {[
-          { id: 'overview', label: 'All Modules Overview', icon: LayoutDashboard },
-          { id: 'project', label: 'Project & Milestones', icon: Layers },
-          { id: 'meetings', label: 'Scheduled Meetings', icon: Video },
-          { id: 'payments', label: 'Payments & EMI Schedule', icon: CreditCard },
-          { id: 'profile', label: 'Profile & Security', icon: User }
-        ].map(tab => {
+        {tabs.map(tab => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const isActive = currentTab === tab.id;
           return (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap ${
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap active:scale-95 cursor-pointer ${
                 isActive
                   ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-md shadow-orange-500/20'
                   : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 shadow-sm'
@@ -262,20 +367,20 @@ export default function ClientDashboard() {
       {/* 3. Tab Contents */}
 
       {/* OVERVIEW OR PROJECT PROGRESS SECTION */}
-      {(activeTab === 'overview' || activeTab === 'project') && (
+      {(currentTab === 'overview' || currentTab === 'project') && (
         <section className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <Layers className="w-5 h-5 text-orange-600" />
                 <h2 className="text-xl font-bold text-slate-900 font-['Outfit']">
-                  Project Progress: {project?.id ? project.name : 'Pending Project Assignment'}
+                  Project Progress: {project?.id ? project.name : 'Awaiting Admin Assignment'}
                 </h2>
               </div>
               <p className="text-xs text-slate-500 font-medium">
-                {project?.id 
+                {project?.id
                   ? `Last updated on ${project.lastUpdated ? new Date(project.lastUpdated).toLocaleDateString() : 'Today'}`
-                  : 'Awaiting project scoping by technical leads'}
+                  : 'Your account is approved. Your project lead will publish project scope and milestones from the Admin Panel.'}
               </p>
             </div>
 
@@ -287,7 +392,7 @@ export default function ClientDashboard() {
                   ? 'bg-orange-50 text-orange-700 border-orange-300'
                   : 'bg-slate-100 text-slate-600 border-slate-300'
               }`}>
-                ● {project?.id ? project.status : 'Awaiting Assignment'}
+                ● {project?.id ? project.status : 'Awaiting Update'}
               </span>
             </div>
           </div>
@@ -298,22 +403,20 @@ export default function ClientDashboard() {
                 <Layers className="w-6 h-6" />
               </div>
               <h3 className="text-base font-bold text-slate-800 font-['Outfit']">
-                No Active Project Assigned Yet
+                No Project Details Published Yet
               </h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed font-medium">
-                Your client portal account is successfully active. Your technical project lead will configure your project scope, deliverables, and sprint milestones. Once updated by administration, real-time progress will appear here.
+                Your client account has been approved. As soon as our administrator configures your project deliverables and progress updates in the Admin Panel, they will appear here automatically.
               </p>
             </div>
           ) : (
             <>
-              {/* Description */}
               {project?.description && (
                 <p className="text-sm text-slate-700 leading-relaxed bg-slate-50 p-4 rounded-2xl border border-slate-200 font-medium">
                   {project.description}
                 </p>
               )}
 
-              {/* Progress Bar (0-100%) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-600">Overall Milestone Execution</span>
@@ -327,7 +430,6 @@ export default function ClientDashboard() {
                 </div>
               </div>
 
-              {/* Milestones list with Completed / Pending status */}
               <div className="space-y-3 pt-2">
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-['Outfit'] flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-orange-600" />
@@ -335,7 +437,7 @@ export default function ClientDashboard() {
                 </h3>
 
                 {(!project?.milestones || project.milestones.length === 0) ? (
-                  <p className="text-xs text-slate-500 font-medium py-3">No milestones registered yet for this project.</p>
+                  <p className="text-xs text-slate-500 font-medium py-3">No milestones added yet by admin.</p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {project.milestones.map((m) => (
@@ -387,17 +489,15 @@ export default function ClientDashboard() {
       )}
 
       {/* MEETINGS SECTION */}
-      {(activeTab === 'overview' || activeTab === 'meetings') && (
+      {(currentTab === 'overview' || currentTab === 'meetings') && (
         <section className="space-y-4">
           <MeetingCalendar meetings={meetings} />
         </section>
       )}
 
-      {/* PAYMENTS & EMI SECTION */}
-      {(activeTab === 'overview' || activeTab === 'payments') && (
+      {/* PAYMENTS & EMI SECTION — ONLY SHOWN IF ADMIN EXPLICITLY ENABLED IT FOR THIS CLIENT */}
+      {showPayments && (currentTab === 'overview' || currentTab === 'payments') && (
         <section className="space-y-6">
-          
-          {/* EMI Cards */}
           <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <div className="space-y-1">
@@ -420,7 +520,6 @@ export default function ClientDashboard() {
               </div>
             </div>
 
-            {/* Installments grid */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {installments.map((inst) => {
                 const isPaid = inst.status === 'Paid';
@@ -474,7 +573,6 @@ export default function ClientDashboard() {
               })}
             </div>
 
-            {/* Payment History Table */}
             <div className="pt-6 border-t border-slate-100 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-['Outfit']">
                 Payment History & Receipts
@@ -515,16 +613,14 @@ export default function ClientDashboard() {
             </div>
           </div>
 
-          {/* Payment Calendar Component */}
           <PaymentCalendar installments={installments} />
-
         </section>
       )}
 
       {/* PROFILE & SECURITY SETTINGS */}
-      {(activeTab === 'overview' || activeTab === 'profile') && (
+      {(currentTab === 'overview' || currentTab === 'profile') && (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          
+
           {/* Profile Details */}
           <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -534,7 +630,7 @@ export default function ClientDashboard() {
               </div>
               <button
                 onClick={() => setIsEditingProfile(!isEditingProfile)}
-                className="text-xs text-orange-600 hover:text-orange-700 font-bold flex items-center gap-1"
+                className="text-xs text-orange-600 hover:text-orange-700 font-bold flex items-center gap-1 px-3 py-1.5 rounded-full bg-orange-50 cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5" />
                 <span>{isEditingProfile ? 'Cancel' : 'Edit Profile'}</span>
@@ -580,7 +676,7 @@ export default function ClientDashboard() {
                 <button
                   type="submit"
                   disabled={profileSaving}
-                  className="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs"
+                  className="w-full py-2.5 rounded-full bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs cursor-pointer"
                 >
                   {profileSaving ? 'Saving...' : 'Save Profile Changes'}
                 </button>
@@ -589,19 +685,19 @@ export default function ClientDashboard() {
               <div className="space-y-3 text-xs">
                 <div className="flex justify-between py-2 border-b border-slate-100">
                   <span className="text-slate-500 font-semibold">Full Name</span>
-                  <span className="font-bold text-slate-900">{user?.name}</span>
+                  <span className="font-bold text-slate-900">{profile?.name}</span>
                 </div>
                 <div className="flex justify-between py-2 border-b border-slate-100">
                   <span className="text-slate-500 font-semibold">Business Email</span>
-                  <span className="font-bold text-orange-600">{user?.email}</span>
+                  <span className="font-bold text-orange-600">{profile?.email}</span>
                 </div>
                 <div className="flex justify-between py-2 border-b border-slate-100">
                   <span className="text-slate-500 font-semibold">Phone Number</span>
-                  <span className="font-bold text-slate-900">{user?.phone || 'Not provided'}</span>
+                  <span className="font-bold text-slate-900">{profile?.phone || 'Not provided'}</span>
                 </div>
                 <div className="flex justify-between py-2">
                   <span className="text-slate-500 font-semibold">Company Name</span>
-                  <span className="font-bold text-slate-900">{user?.company || 'Not provided'}</span>
+                  <span className="font-bold text-slate-900">{profile?.company || 'Not provided'}</span>
                 </div>
               </div>
             )}
@@ -674,7 +770,7 @@ export default function ClientDashboard() {
               <button
                 type="submit"
                 disabled={pwdLoading}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-bold text-xs shadow-md shadow-orange-500/20 transition-all cursor-pointer disabled:opacity-50"
+                className="w-full py-2.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-bold text-xs shadow-md shadow-orange-500/20 transition-all cursor-pointer disabled:opacity-50"
               >
                 {pwdLoading ? 'Updating Password...' : 'Update Password'}
               </button>
