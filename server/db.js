@@ -255,12 +255,34 @@ async function resolveEngine(forceRefresh = false) {
         const { error } = await supabase.from('users').select('id', { count: 'exact', head: true });
         const latency = Date.now() - t0;
         if (!error) {
+          let schemaWarning = null;
+          const { error: colErr } = await supabase.from('users').select('id, approved').limit(1);
+          if (colErr && colErr.message && colErr.message.includes('approved')) {
+            let migrated = false;
+            const pgUrls = getPostgresConnectionStrings();
+            for (const candidateUrl of pgUrls) {
+              let tempPool = new Pool(buildPgConfig(candidateUrl));
+              tempPool.on('error', () => {});
+              try {
+                await ensurePostgresSchema(tempPool);
+                migrated = true;
+                await tempPool.end().catch(() => {});
+                break;
+              } catch {
+                await tempPool.end().catch(() => {});
+              }
+            }
+            if (!migrated) {
+              schemaWarning = 'Schema update needed: run supabase-schema.sql in Supabase SQL Editor to add approval & payment visibility columns.';
+            }
+          }
           cachedEngine = {
             mode: 'supabase',
             provider: 'Supabase Cloud Postgres (REST)',
             host: getSupabaseConfigInfo().url,
             latency: `${latency}ms`,
-            error: null
+            error: null,
+            schemaWarning
           };
           cachedAt = now;
           return cachedEngine;
@@ -445,12 +467,12 @@ async function getDbDiagnostics() {
       connected: true,
       mode: 'supabase',
       provider: engine.provider,
-      status: 'Connected & Healthy',
+      status: engine.schemaWarning ? 'Connected (Schema Update Needed)' : 'Connected & Healthy',
       host: engine.host,
       latency: engine.latency,
       tableCounts,
-      message: 'Live cloud connection active with Supabase PostgreSQL database.',
-      diagnostics: null
+      message: engine.schemaWarning || 'Live cloud connection active with Supabase PostgreSQL database.',
+      diagnostics: engine.schemaWarning || null
     };
   }
 
@@ -1038,7 +1060,13 @@ async function replaceClientInstallments(clientId, installments) {
       paid_date: i.paidDate || null,
       status: i.status || 'Pending'
     }));
-    const { data, error } = await getSupabase().from('installments').insert(payload).select();
+    let { data, error } = await getSupabase().from('installments').insert(payload).select();
+    if (error && error.message && error.message.includes('payment_id')) {
+      const fallbackPayload = payload.map(({ payment_id, ...rest }) => rest);
+      const retry = await getSupabase().from('installments').insert(fallbackPayload).select();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return (data || []).map(mapInstallmentFromSql);
   }
@@ -1117,19 +1145,22 @@ async function insertContact(contact) {
   const record = { ...contact, createdAt: contact.createdAt || new Date().toISOString() };
   const engine = await resolveEngine();
   if (engine.mode === 'supabase') {
-    const { data, error } = await getSupabase()
-      .from('contacts')
-      .insert({
-        id: record.id,
-        name: record.name,
-        email: record.email,
-        phone: record.phone || '',
-        message: record.message,
-        status: record.status || 'New',
-        created_at: record.createdAt
-      })
-      .select()
-      .single();
+    const payload = {
+      id: record.id,
+      name: record.name,
+      email: record.email,
+      phone: record.phone || '',
+      message: record.message,
+      status: record.status || 'New',
+      created_at: record.createdAt
+    };
+    let { data, error } = await getSupabase().from('contacts').insert(payload).select().single();
+    if (error && error.message && error.message.includes('status')) {
+      delete payload.status;
+      const retry = await getSupabase().from('contacts').insert(payload).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return mapContactFromSql(data);
   }
