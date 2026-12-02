@@ -109,16 +109,32 @@ function isPostgresConfigured() {
   );
 }
 
+function buildPgConfig(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete('sslmode');
+    return {
+      connectionString: parsed.toString(),
+      ssl: { rejectUnauthorized: false },
+      max: 5,
+      connectionTimeoutMillis: 6000,
+      idleTimeoutMillis: 15000,
+    };
+  } catch {
+    return {
+      connectionString: rawUrl,
+      ssl: { rejectUnauthorized: false },
+      max: 5,
+      connectionTimeoutMillis: 6000,
+      idleTimeoutMillis: 15000,
+    };
+  }
+}
+
 function getPgPool() {
   if (!isPostgresConfigured()) return null;
   if (!pgPool) {
-    pgPool = new Pool({
-      connectionString: POSTGRES_CONN_STR,
-      ssl: { rejectUnauthorized: false },
-      max: 5,
-      connectionTimeoutMillis: 4500,
-      idleTimeoutMillis: 15000,
-    });
+    pgPool = new Pool(buildPgConfig(POSTGRES_CONN_STR));
     pgPool.on('error', (err) => {
       console.warn('Postgres pool background error:', err.message);
     });
